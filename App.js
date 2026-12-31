@@ -19,11 +19,13 @@ import { MemorySheet, SearchSheet } from './src/Extras';
 import { House, HouseGlyph } from './src/House';
 import { AssistantEditor, ProjectScreen } from './src/Library';
 import { addMemory, loadMemories, removeMemory } from './src/memory';
+import { helperJson, helperStatus } from './src/helper';
 import { Message } from './src/Message';
 import { searchOn, stripCitations, withoutOldCitations } from './src/search';
 import { PcControl } from './src/PcControl';
 import { pcTurn } from './src/pcTurn';
 import { helperFetch, helperJson, helperStatus } from './src/helper';
+import { SendToPc } from './src/SendToPc';
 import { Settings } from './src/Settings';
 import { Voice } from './src/Voice';
 import { chatTime, newId } from './src/chats';
@@ -102,6 +104,7 @@ function Main({ settings, setSettings, t, locked }) {
   const list = useRef(null);
   const input = useRef(null);
   const follow = useRef(true);
+  const shared = useRef(''); // text another app put in the message box
   const decide = useRef(null); // { id, answer } while a PC action waits for a tap
 
   const update = (change) => {
@@ -206,13 +209,19 @@ function Main({ settings, setSettings, t, locked }) {
         other ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch', onPress: () => pickModel(other.id) }] : undefined);
       return false;
     }
-    const onPc = pcMode && !fresh; // Siri and shared items never act on the PC
-    if (onPc && (image || attached?.length || modelsRef.current.find((m) => m.id === use)?.tools === false)) {
+    // Never for something Siri or another app sent: those open a fresh chat.
+    const onPc = pcMode && !fresh;
+    if (onPc && (image || attached.length || modelsRef.current.find((m) => m.id === use)?.tools === false)) {
       keep();
       const other = modelsRef.current.find((m) => m.tools);
-      if (image || attached?.length) Alert.alert("Photos and files can't be used with PC control", 'Remove them, or turn off PC control for this chat.');
+      if (image || attached.length) Alert.alert("PC control can't use photos or files", 'Remove what you attached, or turn off PC control for this chat.');
       else Alert.alert(nameOf(use) + " can't control your PC", other ? 'Switch to ' + nameOf(other.id) + '?' : 'It needs a model that can use tools. You can add one in Ollama.',
         other ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch', onPress: () => pickModel(other.id) }] : undefined);
+      return false;
+    }
+    if (onPc && shared.current && text.includes(shared.current)) {
+      keep();
+      Alert.alert("PC control can't use shared text", 'Write what you want done in your own words, so another app can\'t steer your PC.');
       return false;
     }
     const at = editing && !fresh ? messages.findIndex((m) => m.id === editing) : -1;
@@ -249,45 +258,48 @@ function Main({ settings, setSettings, t, locked }) {
     let timer = null;
     const soon = () => { if (!timer) timer = setTimeout(() => { timer = null; show(); }, 60); };
     const took = () => Math.round((Date.now() - started) / 1000);
+    const hear = {
+      onThinking: (x) => { reply = { ...reply, thinking: (reply.thinking || '') + x }; soon(); },
+      onText: (x) => {
+        const next = reply.content + x;
+        if (reply.took === undefined && (reply.thinking || splitThinking(next).thinking) && splitThinking(next).content) reply = { ...reply, took: took() };
+        reply = { ...reply, content: next };
+        soon();
+      },
+    };
+    const plain = async () => {
+      const inProject = projectOf(chatAbout);
+      const search = searchOn({ here: chatAbout.search, always: settingsRef.current.search, hasFiles: !!inProject?.files.length || history.some((m) => m.files?.length || m.pc) });
+      // What the PC showed in this chat stays out of a turn that can search the web.
+      const visible = search ? history.filter((m) => !m.pc) : history;
+      const prompt = buildPrompt({ rules: settingsRef.current.rules, assistant: assistantOf(chatAbout), project: inProject, messages: withoutOldCitations(visible) });
+      if (prompt.partial.length) reply = { ...reply, partial: prompt.partial };
+      const found = await getAnswer({
+        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch, capabilities: known?.can,
+        messages: prompt.messages, options: prompt.options,
+        search, memory: settingsRef.current.memory, memories,
+        onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
+        ...hear,
+      });
+      if (found.sources.length) reply = { ...reply, sources: found.sources };
+      if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
+      if (found.searchError) reply = { ...reply, searchError: found.searchError };
+    };
     try {
       await saveChat(id, history);
-      const talk = {
-        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch,
-        onThinking: (x) => { reply = { ...reply, thinking: (reply.thinking || '') + x }; soon(); },
-        onText: (x) => {
-          const next = reply.content + x;
-          if (reply.took === undefined && (reply.thinking || splitThinking(next).thinking) && splitThinking(next).content) reply = { ...reply, took: took() };
-          reply = { ...reply, content: next };
-          soon();
-        },
-      };
-      if (onPc) {
-        await pcTurn({
-          ...talk, helperJson, rules: settingsRef.current.rules, history: history.slice(0, -1), request: history[history.length - 1].content,
-          onStep: (steps) => { reply = { ...reply, steps: steps.map((s) => ({ ...s })) }; show(); },
-          askApproval: (action) => new Promise((answer) => {
-            decide.current = { id: action.id, answer };
-            // Bring the buttons into view, even if you had scrolled up.
-            follow.current = true;
-            setTimeout(() => list.current?.scrollToEnd({ animated: true }), 100);
-          }),
-        });
-      } else {
-        const inProject = projectOf(chatAbout);
-        const search = searchOn({ here: chatAbout.search, always: settingsRef.current.search, hasFiles: !!inProject?.files.length || history.some((m) => m.files?.length || m.pc) });
-        // What the PC showed in this chat stays out of a turn that can search the web.
-        const shared = search ? history.filter((m) => !m.pc) : history;
-        const prompt = buildPrompt({ rules: settingsRef.current.rules, assistant: assistantOf(chatAbout), project: inProject, messages: withoutOldCitations(shared) });
-        if (prompt.partial.length) reply = { ...reply, partial: prompt.partial };
-        const found = await getAnswer({
-          ...talk, capabilities: known?.can, search, memory: settingsRef.current.memory, memories,
-          messages: prompt.messages, options: prompt.options,
-          onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
-        });
-        if (found.sources.length) reply = { ...reply, sources: found.sources };
-        if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
-        if (found.searchError) reply = { ...reply, searchError: found.searchError };
-      }
+      // Nothing from the web, files, projects or memory goes along when the model may act on the PC.
+      if (onPc) await pcTurn({
+        ...hear, address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch, helperJson,
+        rules: settingsRef.current.rules, history: history.slice(0, -1), request: history[history.length - 1].content,
+        onStep: (steps) => { reply = { ...reply, steps: steps.map((x) => ({ ...x })) }; show(); },
+        askApproval: (action) => new Promise((choose) => {
+          decide.current = { id: action.id, answer: choose };
+          // Bring the buttons into view, even if you had scrolled up.
+          follow.current = true;
+          setTimeout(() => list.current?.scrollToEnd({ animated: true }), 100);
+        }),
+      });
+      else await plain();
       if (!splitThinking(reply.content).content && !reply.steps?.length) reply = { ...reply, problem: 'No answer came back.' };
     } catch (e) {
       const stopped = mine.stop.signal.aborted;
@@ -472,6 +484,7 @@ function Main({ settings, setSettings, t, locked }) {
       startNew();
       // A long passage reads better as an attachment than in the message box.
       const long = text.length > 600;
+      shared.current = long ? '' : text;
       if (text && !long) setDraft(text);
       await attach(async () => {
         const got = await read(items, links);
@@ -571,7 +584,7 @@ function Main({ settings, setSettings, t, locked }) {
               onLayout={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
               renderItem={({ item, index }) => (
                 <Message m={item} live={busy && index === messages.length - 1 && item.role === 'assistant'} last={index === messages.length - 1} names={settings.names}
-                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} onRemember={remember} busy={busy} onDecide={decideStep} />
+                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} onDecide={decideStep} onRemember={remember} busy={busy} />
               )}
             />
             {away && (
@@ -583,7 +596,7 @@ function Main({ settings, setSettings, t, locked }) {
         )}
 
         <View style={{ paddingHorizontal: 12, paddingBottom: typing ? 8 : Math.max(inset.bottom, 12) }}>
-          <Composer inputRef={input} draft={draft} setDraft={setDraft} photo={photo} onRemovePhoto={() => setPhoto(null)} files={files} reading={reading} onRemoveFile={(id) => setFiles(files.filter((f) => f.id !== id))} pcMode={pcMode} onPcOff={() => setPcMode(false)} editing={!!editing} onCancelEdit={() => { setEditing(null); setDraft(''); setPhoto(null); setFiles([]); }}
+          <Composer inputRef={input} draft={draft} setDraft={setDraft} photo={photo} onRemovePhoto={() => setPhoto(null)} pcMode={pcMode} onPcOff={() => setPcMode(false)} files={files} reading={reading} onRemoveFile={(id) => setFiles(files.filter((f) => f.id !== id))} editing={!!editing} onCancelEdit={() => { setEditing(null); setDraft(''); setPhoto(null); setFiles([]); }}
             model={nameOf(using)} busy={busy} onAdd={() => openPanel('add')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')} onTalk={startVoice} onSend={() => ask(draft, { image: photo, files })} onStop={stop} />
         </View>
       </KeyboardAvoidingView>
@@ -591,9 +604,7 @@ function Main({ settings, setSettings, t, locked }) {
       {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onAssistants={() => setPanel('assistants')} onProjects={() => (projects?.length ? setPanel('projects') : openProject())} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
       {inSettings && (
         <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
-          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')}
-          onControl={() => openPanel('control')}
-          onLock={switchLock}
+          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')} onLock={switchLock} onControl={() => openPanel('control')}
           onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
       )}
       {panel === 'models' && (
@@ -608,8 +619,9 @@ function Main({ settings, setSettings, t, locked }) {
           { name: 'Take a photo', note: 'Point at the thing and ask', go: () => pickPhoto(true) },
           { name: 'Choose from library', note: 'One photo', go: () => pickPhoto(false) },
           { name: 'Choose files', note: 'PDF, Word, Excel, PowerPoint or text', go: addFiles },
-          { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { if (!searching) setPcMode(false); keepAbout({ ...aboutRef.current, search: !searching }); close(); } },
           { name: 'Do it on my PC', note: 'Find files, open apps, music, power. You approve every change.', tag: pcMode ? 'On' : '', go: togglePc },
+          { name: 'Send to my PC', note: 'Photos, videos or files', go: () => setPanel('send') },
+          { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { if (!searching) setPcMode(false); keepAbout({ ...aboutRef.current, search: !searching }); close(); } },
         ]} />
       )}
       {panel === 'backup' && (
@@ -645,6 +657,7 @@ function Main({ settings, setSettings, t, locked }) {
           <View style={{ paddingTop: 12 }}><Pill main title={pc === 'checking' ? 'Checking…' : 'Try again'} onPress={connect} /></View>
         </Sheet>
       ))}
+      {panel === 'send' && <SendToPc onClose={close} onNotReady={() => setPanel('control')} />}
       {panel === 'control' && <PcControl onPaired={async () => { await backup.startOver(); sync(); }} onClose={close} />}
       {panel === 'assistants' && (
         <Sheet title="Assistants" note={assistants?.length ? 'Tap one to start a chat with it. Hold it to make changes.' : 'An assistant remembers how you want something done. Start with one of these, or make your own.'} onClose={close} rows={[

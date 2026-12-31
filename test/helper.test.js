@@ -108,7 +108,7 @@ test('every changing tool needs approval', async (t) => {
     create_folder: { path: 'Documents/New' }, move_file: { from: 'Downloads/tax notes.txt', to: 'Documents' }, delete_file: { path: 'Documents/cat.jpg' },
     media: { action: 'mute' }, power: { action: 'shut_down', minutes: '60' },
   };
-  const lookups = ['find_files', 'list_folder', 'pc_status', 'list_open_apps'];
+  const lookups = ['send_to_phone', 'find_files', 'list_folder', 'pc_status', 'list_open_apps'];
   const { tools } = await s.client.helperJson('/pc/tools');
   assert.deepEqual(tools.map((x) => x.function.name).sort(), [...Object.keys(args), ...lookups].sort());
   for (const [tool, a] of Object.entries(args)) assert.equal((await s.call(tool, a)).status, 'approval', tool);
@@ -198,6 +198,38 @@ test('backup works through the same door', async (t) => {
   await assert.rejects(s.client.helperJson('/pc/call', { tool: 'x'.repeat(3e5) }), /too large/);
 });
 
+test('files go both ways, and nothing is replaced', async (t) => {
+  const s = await setup(t);
+  const up = (name, body) => s.client.helperFetch('/files/in?name=' + encodeURIComponent(name), { method: 'POST', body }).then((r) => r.json());
+  const big = Buffer.alloc(3e6, 7);
+  assert.equal((await up('IMG 1.jpg', big)).name, 'IMG 1.jpg');
+  assert.equal((await up('IMG 1.jpg', 'two')).name, 'IMG 1 (2).jpg');
+  assert.equal((await up('../../..\\Startup\\evil:x.cmd', 'x')).name, 'evil_x.cmd');
+  const inbox = path.join(s.home, 'Downloads/From my phone');
+  assert.deepEqual(fs.readdirSync(inbox).sort(), ['IMG 1 (2).jpg', 'IMG 1.jpg', 'evil_x.cmd']);
+  assert.ok(fs.readFileSync(path.join(inbox, 'IMG 1.jpg')).equals(big));
+
+  const { result } = await s.call('send_to_phone', { path: path.join(inbox, 'IMG 1.jpg') });
+  const got = await s.client.helperFetch('/files/out/' + result.file.id);
+  assert.ok(Buffer.from(await got.arrayBuffer()).equals(big));
+  assert.equal((await fetch(s.base + '/files/out/' + result.file.id)).status, 401);
+  assert.equal((await fetch(s.base + '/files/in?name=a', { method: 'POST', body: 'x' })).status, 401);
+  assert.equal((await s.call('send_to_phone', { path: '/etc/passwd' })).status, 'failed');
+  s.time.now += 31 * 60000;
+  assert.equal((await s.client.helperFetch('/files/out/' + result.file.id)).status, 410);
+});
+
+test('an upload that is cut off leaves nothing behind', async (t) => {
+  const s = await setup(t);
+  const u = new URL(s.base);
+  await new Promise((done) => {
+    const r = http.request({ host: u.hostname, port: u.port, method: 'POST', path: '/files/in?name=a.jpg', headers: { authorization: 'Bearer ' + s.token(), 'content-length': 1e6 } });
+    r.on('error', done); r.write('part'); setTimeout(() => r.destroy(new Error('gone')), 100);
+  });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(fs.readdirSync(path.join(s.home, 'Downloads/From my phone')), []);
+});
+
 test('a whole turn: look up, ask, tap, answer', async (t) => {
   const s = await setup(t);
   const file = path.join(s.home, 'Downloads/Tax 2025 final.pdf');
@@ -207,6 +239,10 @@ test('a whole turn: look up, ask, tap, answer', async (t) => {
   assert.equal(r.content, 'It is open.');
   assert.deepEqual(asked.map((a) => [a.title, a.details]), [['Open Tax 2025 final.pdf', [file]]]);
   assert.deepEqual(r.steps.map((x) => x.state), ['done', 'done']);
+  const o2 = fakeOllama({ rounds: [[toolCall('send_to_phone', { path: file })], [{ content: 'Here.' }]] });
+  const r2 = await pcTurn({ address: 'pc', model: 'm', request: 'send it', helperJson: s.client.helperJson, fetchFn: o2.fetchFn, askApproval: async () => true });
+  assert.equal(r2.steps[0].file.name, 'Tax 2025 final.pdf');
+  assert.ok(!JSON.stringify(o2.calls.chat).includes(r2.steps[0].file.id));
   assert.deepEqual(changes(s.ran), [['openPath', { path: file }]]);
 });
 

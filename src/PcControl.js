@@ -7,6 +7,7 @@ import { useTheme } from './theme';
 const WORDS = {
   lookup: () => 'Looked something up', asked: (e) => 'Asked: ' + e.title, approved: (e) => 'You approved: ' + e.title, done: (e) => 'Done: ' + e.title,
   declined: (e) => 'You said no: ' + e.title, failed: (e) => "Didn't work: " + e.title, switch: (e) => 'PC control turned ' + (e.on ? 'on' : 'off') + (e.at_pc ? ' at the PC' : ''),
+  received: (e) => 'Came from your phone: ' + e.title, sent: (e) => 'Sent to your phone: ' + e.title,
   pair: (e) => (e.ok ? 'Phone connected' : 'Wrong code entered'), unpair: () => 'Phone disconnected', start: () => 'Helper started',
 };
 

@@ -25,7 +25,7 @@ function Thinking({ text, live, took }) {
   );
 }
 
-export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain, onRemember, busy, onDecide }) {
+export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain, onRemember, onDecide, busy }) {
   const t = useTheme();
   if (m.role === 'user') {
     return (
@@ -45,9 +45,9 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
   return (
     <View style={{ gap: 8 }}>
       {!!thinking && <Thinking text={thinking} live={live && !split.content} took={m.took} />}
+      {!!m.steps?.length && <PcSteps steps={m.steps} live={live} onDecide={onDecide} />}
       {live && !thinking && !split.content && !m.steps?.some((s) => s.state === 'waiting' || s.state === 'running') && <T mut accessibilityLiveRegion="polite">{m.activity || (m.loading ? 'Waking up ' + modelName(m.model, names) + '…' : 'Thinking…')}</T>}
       {live && !split.content && !!thinking && !!m.activity && <T mut accessibilityLiveRegion="polite">{m.activity}</T>}
-      {!!m.steps?.length && <PcSteps steps={m.steps} live={live} onDecide={onDecide} />}
       {!!split.content && <Formatted text={split.content} sources={m.sources} />}
       {!live && !!m.sources?.length && <SourceRow sources={m.sources} />}
       {!live && !!m.searchError && <T mut style={{ fontSize: 15, lineHeight: 21 }}>{m.searchError}</T>}

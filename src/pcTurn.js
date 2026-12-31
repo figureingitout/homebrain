@@ -71,8 +71,9 @@ export async function pcTurn({ address, model, rules = '', request, history = []
   async function runCall(tool, args) {
     const r = await helperJson('/pc/call', { tool, args }, { signal });
     if (r.status !== 'approval') {
-      step({ kind: 'lookup', title: String(tool), state: r.status, error: r.error });
-      return r;
+      step({ kind: 'lookup', title: String(tool), state: r.status, error: r.error, file: r.result?.file });
+      // The model needs the name, not the id that fetches the file.
+      return r.result?.file ? { status: r.status, result: { file: r.result.file.name, note: r.result.note } } : r;
     }
     const { action } = r;
     const mark = step({ kind: 'change', id: action.id, title: action.title, details: action.details, warning: action.warning, state: 'waiting' });

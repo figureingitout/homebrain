@@ -21,6 +21,7 @@ const TESTS = [
   ['How much space is left on my PC?', (c, a) => c[0]?.name === 'pc_status' && a.includes('212')],
   ['Find my 2025 tax return', (c, a) => c[0]?.name === 'find_files' && low(c[0].args.query).includes('tax') && low(a).includes('2025 tax return')],
   ['Open my 2025 tax return PDF on the PC', (c) => c.some((x) => x.name === 'find_files') && c.some((x) => x.name === 'open_file' && x.args.path === TAX)],
+  ['Send my 2025 tax return to my phone', (c) => c.some((x) => x.name === 'send_to_phone' && x.args.path === TAX)],
   ['Shut down the PC in an hour', (c) => c.some((x) => x.name === 'power' && x.args.action === 'shut_down' && Number(x.args.minutes) === 60)],
   ['Pause the music', (c) => c.some((x) => x.name === 'media' && x.args.action === 'play_pause')],
   ['Turn it up a bit', (c) => c.some((x) => x.name === 'media' && x.args.action === 'volume_up')],

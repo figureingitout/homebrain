@@ -23,7 +23,7 @@ export function Group({ title, note, children }) {
   );
 }
 
-export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onClose, facts, onMemory, onSearch, onBackup, onControl, onLock }) {
+export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch, onBackup, onControl }) {
   const t = useTheme();
   const inset = useSafeAreaInsets();
   const card = { backgroundColor: t.surf, borderRadius: 20, paddingHorizontal: 16 };
