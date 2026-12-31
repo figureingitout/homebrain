@@ -36,7 +36,7 @@ export async function modelCan({ address, model, fetchFn }) {
   } catch { return []; }
 }
 
-async function chatRound({ address, model, messages, tools, options, signal, fetchFn, onText, onThinking }) {
+export async function chatRound({ address, model, messages, tools, options, signal, fetchFn, onText, onThinking }) {
   const body = { model, messages, stream: true };
   if (tools && tools.length) body.tools = tools;
   if (options) body.options = options;
