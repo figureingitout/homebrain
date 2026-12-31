@@ -29,6 +29,7 @@ import { PcControl } from './src/PcControl';
 import { pcTurn } from './src/pcTurn';
 import { SendToPc } from './src/SendToPc';
 import { Settings } from './src/Settings';
+import { WatchSheet } from './src/Watch';
 import { Voice } from './src/Voice';
 import { chatTime, newId } from './src/chats';
 import { createCollection, modelFor, STARTERS } from './src/collections';
@@ -382,7 +383,8 @@ function Main({ settings, setSettings, t, locked }) {
       await resume();
     } catch (e) { console.warn('Could not catch up with the PC', e); }
   }
-  useNotificationTap(async ({ chatId: to, briefing }) => {
+  useNotificationTap(async ({ chatId: to, briefing, alert }) => {
+    if (alert) return openPanel('watch');
     if (briefing) await catchUp();
     const saved = await loadIndex();
     if (!chatsRef.current.length) { chatsRef.current = saved; setChats(saved); } // The app may have just been started by the tap.
@@ -667,7 +669,7 @@ function Main({ settings, setSettings, t, locked }) {
       {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onAssistants={() => setPanel('assistants')} onProjects={() => (projects?.length ? setPanel('projects') : openProject())} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
       {inSettings && (
         <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
-          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')} onNotify={() => openPanel('notify')} onBriefing={() => openPanel('briefing')} onLock={switchLock} onControl={() => openPanel('control')}
+          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')} onNotify={() => openPanel('notify')} onBriefing={() => openPanel('briefing')} onWatch={() => openPanel('watch')} onLock={switchLock} onControl={() => openPanel('control')}
           onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
       )}
       {panel === 'models' && (
@@ -688,6 +690,7 @@ function Main({ settings, setSettings, t, locked }) {
         ]} />
       )}
       {panel === 'notify' && <NotifySheet on={settings.notify} onChange={(notify) => update({ notify })} onConnect={() => openPanel('control')} onClose={close} />}
+      {panel === 'watch' && <WatchSheet notify={settings.notify} onConnect={() => openPanel('control')} onNotify={() => openPanel('notify')} onClose={close} />}
       {panel === 'briefing' && <BriefingSheet model={settings.model} modelName={nameOf(settings.model)} onConnect={() => openPanel('control')} onClose={close} />}
       {panel === 'backup' && (
         <BackupSheet backup={backup} on={settings.backup} onChange={(on) => { update({ backup: on }); sync(); }} onConnect={() => openPanel('control')} onClose={close}

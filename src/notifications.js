@@ -53,7 +53,7 @@ export function NotifySheet({ on, onChange, onConnect, onClose }) {
   const ready = link === 'ready';
   return (
     <Sheet title="Notifications" note="Your PC finishes answers even when the app is closed, and tells you when they're ready. The notification never shows words from your chats." onClose={onClose} rows={[]}>
-      {ready && <SheetRow name="Tell me when something is ready" note="Answers and briefings" tag={on ? 'On' : 'Off'} quiet={!on} go={turn} />}
+      {ready && <SheetRow name="Tell me when something is ready" note="Answers, briefings and what your PC watches" tag={on ? 'On' : 'Off'} quiet={!on} go={turn} />}
       {ready && !key && <SheetRow name="Your PC still needs an Apple key" note="Until it has one, answers still finish on the PC and show up when you open the app." />}
       {(link === 'none' || link === 'refused') && <SheetRow name="Connect to your PC" note="Takes a code shown on the PC, once" go={onConnect} />}
       {link === 'checking' && <SheetRow name="Looking for your PC…" />}

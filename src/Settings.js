@@ -23,7 +23,7 @@ export function Group({ title, note, children }) {
   );
 }
 
-export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch, onBackup, onNotify, onBriefing, onControl }) {
+export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch, onBackup, onNotify, onBriefing, onWatch, onControl }) {
   const t = useTheme();
   const inset = useSafeAreaInsets();
   const card = { backgroundColor: t.surf, borderRadius: 20, paddingHorizontal: 16 };
@@ -43,6 +43,7 @@ export function Settings({ settings, update, pc, model, onPc, onModels, onConnec
           <Row name="Memory" value={!settings.memory ? 'Off' : facts === 1 ? '1 fact' : facts + ' facts'} onPress={onMemory} />
           <Row name="Chat backup" value={settings.backup ? 'On' : 'Off'} onPress={onBackup} />
           <Row name="Daily briefing" value="" onPress={onBriefing} />
+          <Row name="Watch and tell me" value="" onPress={onWatch} />
           <Row name="Notifications" value={settings.notify ? 'On' : 'Off'} onPress={onNotify} />
           <Row name="PC control" value="" onPress={onControl} />
         </View>
