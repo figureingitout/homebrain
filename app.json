@@ -23,7 +23,7 @@
         {
           "photosPermission": "Lets you send photos to your PC model.",
           "cameraPermission": "Lets you take a photo for your PC model.",
-          "microphonePermission": false
+          "microphonePermission": "Lets you ask questions out loud."
         }
       ],
       [
