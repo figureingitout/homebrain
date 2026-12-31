@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DEFAULT_RULES } from './storage';
 import { Pill, T } from './ui';
@@ -23,7 +23,7 @@ export function Group({ title, note, children }) {
   );
 }
 
-export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onClose, facts, onMemory, onSearch }) {
+export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch }) {
   const t = useTheme();
   const inset = useSafeAreaInsets();
   const card = { backgroundColor: t.surf, borderRadius: 20, paddingHorizontal: 16 };
@@ -53,6 +53,12 @@ export function Settings({ settings, update, pc, model, onPc, onModels, onConnec
         <Group title="House rules" note="Your model reads these before every chat.">
           <TextInput accessibilityLabel="House rules" style={[field, { minHeight: 170, textAlignVertical: 'top', fontSize: 16, lineHeight: 23 }]} {...keys} multiline value={settings.rules} onChangeText={(rules) => update({ rules })} />
           {settings.rules !== DEFAULT_RULES && <View style={{ flexDirection: 'row' }}><Pill title="Restore the original rules" onPress={() => update({ rules: DEFAULT_RULES })} height={44} /></View>}
+        </Group>
+        <Group title="Privacy">
+          <View style={[card, { minHeight: 64, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+            <View style={{ flex: 1 }}><T>Lock with Face ID</T><T mut style={{ fontSize: 15, lineHeight: 20 }}>Asks for your face each time you open HomeBrain</T></View>
+            <Switch accessibilityLabel="Lock with Face ID" value={!!settings.faceId} onValueChange={onLock} trackColor={{ true: t.acc }} />
+          </View>
         </Group>
         <Group title="Appearance">
           <View style={{ flexDirection: 'row', gap: 4, padding: 5, borderRadius: 27, backgroundColor: t.surf }}>
