@@ -21,7 +21,27 @@ permissions:
 concurrency: ${{ inputs.upload && 'testflight' || format('test-{0}', github.ref) }}
 
 jobs:
+  # Runs first on a Linux machine, so a wrong secret shows up in seconds.
+  apple:
+    if: inputs.upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the Apple secrets
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node scripts/apple-key.mjs check
+
   ios:
+    needs: apple
+    if: ${{ !cancelled() && (needs.apple.result == 'success' || needs.apple.result == 'skipped') }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     env:
@@ -32,20 +52,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-
-      - name: Check the Apple secrets
-        if: inputs.upload
-        env:
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          missing=0
-          for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID; do
-            if [ -z "${!name}" ]; then echo "::error::The secret $name is not set"; missing=1; fi
-          done
-          exit $missing
 
       - run: npm ci
 
@@ -97,7 +103,9 @@ jobs:
         run: |
           key="$RUNNER_TEMP/asc.p8"
           trap 'rm -f "$key"' EXIT
-          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$key")
+          node scripts/apple-key.mjs write "$key"
+          # Pasted values often carry a stray space or line break.
+          for name in ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID; do declare "$name=$(printf %s "${!name}" | tr -d '[:space:]')"; done
           options="$RUNNER_TEMP/export.plist"
           plutil -create xml1 "$options"
           plutil -insert method -string app-store-connect "$options"
