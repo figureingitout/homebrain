@@ -265,7 +265,12 @@ function Main({ settings, setSettings, t, locked }) {
         await pcTurn({
           ...talk, helperJson, rules: settingsRef.current.rules, history: history.slice(0, -1), request: history[history.length - 1].content,
           onStep: (steps) => { reply = { ...reply, steps: steps.map((s) => ({ ...s })) }; show(); },
-          askApproval: (action) => new Promise((answer) => { decide.current = { id: action.id, answer }; }),
+          askApproval: (action) => new Promise((answer) => {
+            decide.current = { id: action.id, answer };
+            // Bring the buttons into view, even if you had scrolled up.
+            follow.current = true;
+            setTimeout(() => list.current?.scrollToEnd({ animated: true }), 100);
+          }),
         });
       } else {
         const inProject = projectOf(chatAbout);
