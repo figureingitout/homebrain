@@ -28,13 +28,13 @@ try {
       $code = (Get-ChildItem $temp -Directory | Select-Object -First 1).FullName
       foreach ($f in 'install.ps1', 'run.ps1') {
         $problems = $null
-        [void][Management.Automation.Language.Parser]::ParseFile("$code\helper\$f", [ref]$null, [ref]$problems)
+        [void][Management.Automation.Language.Parser]::ParseFile("$code/helper/$f", [ref]$null, [ref]$problems)
         Say ($f + ': ' + $(if ($problems) { 'FAILED, ' + $problems[0].Message } else { 'reads correctly' }))
       }
       # Messages on the error stream must not end the check.
       $ErrorActionPreference = 'Continue'
       [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
-      & $node.Source --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$code\helper\check-pc.js" 2>&1 | ForEach-Object { Say "$_" }
+      & $node.Source --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$code/helper/check-pc.js" 2>&1 | ForEach-Object { Say "$_" }
     }
   }
 } catch { Say ('The check stopped: ' + $_.Exception.Message) }
