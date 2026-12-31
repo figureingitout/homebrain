@@ -53,7 +53,11 @@ jobs:
         run: npx expo prebuild --platform ios --no-install
 
       - name: Set the build number
-        run: /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}.${{ github.run_attempt }}" ios/HomeBrain/Info.plist
+        # Extensions must carry the same number as the app.
+        run: |
+          for plist in ios/*/Info.plist; do
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}.${{ github.run_attempt }}" "$plist"
+          done
 
       - name: Install pods
         working-directory: ios
@@ -69,6 +73,19 @@ jobs:
             -archivePath "$RUNNER_TEMP/HomeBrain.xcarchive" \
             CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/build.log" | grep -E '(error|warning: Signing|\*\* ARCHIVE)' || true
           grep -q 'ARCHIVE SUCCEEDED' "$RUNNER_TEMP/build.log" || { tail -100 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      # The upload step reads each target's entitlements (such as an App Group) from its signature,
+      # so give the unsigned archive a temporary one that carries them. Inner parts go first.
+      - name: Attach the entitlements
+        run: |
+          app="$RUNNER_TEMP/HomeBrain.xcarchive/Products/Applications/HomeBrain.app"
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 | xargs -0 -n1 codesign -f -s -
+          for bundle in "$app"/PlugIns/*.appex "$app"; do
+            [ -d "$bundle" ] || continue
+            name=$(basename "${bundle%.*}")
+            codesign -f -s - --entitlements "ios/$name/$name.entitlements" "$bundle"
+            echo "$name:"; codesign -d --entitlements - --xml "$bundle" 2>/dev/null | plutil -convert xml1 -o - -
+          done
 
       - name: Sign and send to TestFlight
         if: inputs.upload
