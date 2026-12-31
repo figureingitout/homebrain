@@ -25,10 +25,41 @@
           "cameraPermission": "Lets you take a photo for your PC model.",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Keeps your chats private when you turn on the Face ID lock."
+        }
+      ],
+      "expo-app-intents",
+      "./plugins/share-name",
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1,
+              "supportsImageWithMaxCount": 4,
+              "supportsFileWithMaxCount": 5
+            }
+          }
+        }
       ]
     ],
     "platforms": [
       "ios"
-    ]
+    ],
+    "experiments": {
+      "inlineModules": {
+        "watchedDirectories": [
+          "app-intents",
+          "native"
+        ]
+      }
+    },
+    "scheme": "homebrain"
   }
 }
