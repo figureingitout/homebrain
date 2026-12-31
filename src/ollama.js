@@ -36,6 +36,7 @@ export async function listModels(address, fetchFn, timeoutMs = 8000) {
         // null means unknown, so the app lets you try.
         vision: can ? can.includes('vision') : null,
         thinking: !!can && can.includes('thinking'),
+        can,
       };
     }));
     return models.filter((m) => m.chat);
@@ -68,11 +69,11 @@ export function toApiMessages(rules, messages) {
   return out;
 }
 
-export async function streamChat({ address, model, messages, signal, onText, onThinking = () => {}, fetchFn }) {
+export async function streamChat({ address, model, messages, signal, tools, options, onText = () => {}, onThinking = () => {}, onToolCalls = () => {}, fetchFn }) {
   const res = await fetchFn(cleanAddress(address) + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: true }),
+    body: JSON.stringify({ model, messages, stream: true, tools: tools?.length ? tools : undefined, options }),
     signal,
   });
   if (!res.ok) {
@@ -91,6 +92,7 @@ export async function streamChat({ address, model, messages, signal, onText, onT
     if (part.error) throw Object.assign(new Error(part.error), { fromOllama: true });
     if (part.message && part.message.thinking) onThinking(part.message.thinking);
     if (part.message && part.message.content) onText(part.message.content);
+    if (part.message && part.message.tool_calls) onToolCalls(part.message.tool_calls);
     if (part.done) finished = true;
   };
   for (;;) {
