@@ -1,61 +1,282 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActionSheetIOS, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
+import { Gabarito_600SemiBold } from '@expo-google-fonts/gabarito/600SemiBold';
+import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import * as Speaker from 'expo-speech';
+import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { fetch as streamingFetch } from 'expo/fetch';
-import { listModels, streamChat, toApiMessages } from './src/ollama';
-import { DEFAULT_RULES, loadChat, loadIndex, loadSettings, removeChat, saveChat, saveIndex, saveSettings } from './src/storage';
-
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+import { Composer } from './src/Composer';
+import { Drawer } from './src/Drawer';
+import { House, HouseGlyph } from './src/House';
+import { Message } from './src/Message';
+import { Settings } from './src/Settings';
+import { Voice } from './src/Voice';
+import { chatTime, newId } from './src/chats';
+import { toSpeech } from './src/markdown';
+import { listModels, modelName, splitThinking, streamChat, toApiMessages } from './src/ollama';
+import { loadChat, loadIndex, loadSettings, removeChat, saveChat, saveIndex, saveSettings } from './src/storage';
+import { HEAD, pickTheme, Theme } from './src/theme';
+import { Icon, IconButton, Pill, Sheet, SheetRow, T } from './src/ui';
 
 export default function App() {
+  const [settings, setSettings] = useState(null);
+  const [fonts, fontError] = useFonts({ [HEAD]: Gabarito_600SemiBold });
+  const theme = pickTheme(settings?.look, useColorScheme());
+  useEffect(() => { loadSettings().then(setSettings); }, []);
+  if (!settings || (!fonts && !fontError)) return null;
   return (
     <SafeAreaProvider>
-      <Main />
+      <Theme.Provider value={theme}>
+        <StatusBar style={theme.dark ? 'light' : 'dark'} />
+        <Main settings={settings} setSettings={setSettings} t={theme} />
+      </Theme.Provider>
     </SafeAreaProvider>
   );
 }
 
-function Main() {
-  const [settings, setSettings] = useState(null);
+const PC_LABEL = { on: 'PC is on', off: 'No answer', checking: 'Looking…', setup: 'Add your PC' };
+
+function Main({ settings, setSettings, t }) {
+  const inset = useSafeAreaInsets();
+  const win = useWindowDimensions();
+  const [pc, setPc] = useState('checking'); // 'on' | 'off' | 'checking' | 'setup'
   const [models, setModels] = useState([]);
-  const [status, setStatus] = useState('Connecting…');
   const [chats, setChats] = useState([]);
   const [chatId, setChatId] = useState(newId);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [photo, setPhoto] = useState(null);
+  const [editing, setEditing] = useState(null); // the message being rewritten
   const [busy, setBusy] = useState(false);
-  const [screen, setScreen] = useState(null); // 'chats' | 'settings' | null
-  const abort = useRef(null);
-  const list = useRef(null);
+  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | null
+  const [inSettings, setInSettings] = useState(false);
+  const [speaking, setSpeaking] = useState(null);
+  const [copied, setCopied] = useState(null);
+  const [typing, setTyping] = useState(false);
+  const [away, setAway] = useState(false); // scrolled up, away from the newest words
+
+  const settingsRef = useRef(settings);
   const chatsRef = useRef([]);
+  const chatRef = useRef(chatId);
+  const run = useRef(null); // the answer being written: { stop, chat }
+  const check = useRef(0);
+  const list = useRef(null);
+  const input = useRef(null);
+  const follow = useRef(true);
 
+  const update = (change) => {
+    const next = { ...settingsRef.current, ...change };
+    settingsRef.current = next;
+    setSettings(next);
+    saveSettings(next);
+  };
   const keepChats = (next) => { chatsRef.current = next; setChats(next); saveIndex(next); };
+  const model = models.find((m) => m.id === settings.model);
+  const nameOf = (id) => modelName(id, settings.names);
 
-  async function connect(s) {
-    if (!s.address.trim()) return setStatus("Add your PC's address in Settings.");
-    setStatus('Connecting…');
+  // ---- The PC ----
+
+  // Resolves to true once the PC has answered with at least one model.
+  async function connect() {
+    const turn = ++check.current;
+    const s = settingsRef.current;
+    if (!s.address.trim()) { setPc('setup'); return false; }
+    setPc('checking');
     try {
       const found = await listModels(s.address, streamingFetch);
+      if (turn !== check.current) return false;
       setModels(found);
-      setStatus(found.length ? '' : 'No models found on your PC.');
-      if (found.length && !found.includes(s.model)) update({ ...s, model: found[0] });
-    } catch (e) {
-      setModels([]);
-      setStatus("Can't reach your PC. Check that Tailscale is on and Ollama is running.");
+      if (found.length && !found.some((m) => m.id === s.model)) update({ model: (found.find((m) => m.ready) || found[0]).id });
+      setPc('on');
+      return found.length > 0;
+    } catch {
+      if (turn === check.current) setPc('off');
+      return false;
     }
   }
 
-  function update(next) { setSettings(next); saveSettings(next); }
-
   useEffect(() => {
-    loadSettings().then((s) => { setSettings(s); connect(s); });
+    connect();
     loadIndex().then((c) => { chatsRef.current = c; setChats(c); });
+    // Look again whenever the app comes back to the front, unless an answer is on its way.
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active' && !run.current) connect(); });
+    const show = Keyboard.addListener('keyboardWillShow', () => setTyping(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setTyping(false));
+    return () => { sub.remove(); show.remove(); hide.remove(); };
   }, []);
 
+  // ---- Asking ----
+
+  // The one way to ask something. Returns false if it could not be sent, and then keeps the words in the box.
+  async function ask(text, { image = null, aloud = false } = {}) {
+    text = (text || '').trim();
+    if ((!text && !image) || run.current) return false;
+    const keep = () => { setDraft(text); setPhoto(image); };
+    if (pc !== 'on' || !models.length) {
+      keep();
+      if (!(await connect())) { setPanel(settingsRef.current.address.trim() ? 'pc' : null); if (!settingsRef.current.address.trim()) setInSettings(true); return false; }
+    }
+    const use = settingsRef.current.model;
+    if (image && models.find((m) => m.id === use)?.vision === false) {
+      keep();
+      const other = models.find((m) => m.vision);
+      Alert.alert(nameOf(use) + " can't see photos", other ? 'Switch to ' + nameOf(other.id) + ' for this one?' : 'None of the models on your PC can. You can add one in Ollama, such as gemma3.',
+        other ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch', onPress: () => { update({ model: other.id }); } }] : undefined);
+      return false;
+    }
+    const at = editing ? messages.findIndex((m) => m.id === editing) : -1;
+    const before = at >= 0 ? messages.slice(0, at) : messages;
+    const question = { ...(at >= 0 ? messages[at] : { id: newId(), role: 'user' }), content: text, image };
+    setDraft(''); setPhoto(null); setEditing(null);
+    answer([...before, question], use, aloud);
+    return true;
+  }
+
+  // Asks the model to write the next message after history.
+  async function answer(history, use, aloud) {
+    const id = chatRef.current;
+    const mine = { stop: new AbortController(), chat: id };
+    run.current = mine;
+    hush();
+    const started = Date.now();
+    const known = models.find((m) => m.id === use);
+    let reply = { id: newId(), role: 'assistant', content: '', model: use, loading: known ? !known.ready : false };
+    const show = () => { if (chatRef.current === id) setMessages([...history, reply]); };
+    follow.current = true;
+    setAway(false);
+    setBusy(true);
+    show();
+
+    const old = chatsRef.current.find((c) => c.id === id);
+    const entry = { ...(old || { id, title: (history[0].content || 'Photo').replace(/\s+/g, ' ').slice(0, 60) }), at: started };
+    keepChats([entry, ...chatsRef.current.filter((c) => c.id !== id)]);
+
+    // Words can arrive faster than the screen needs them, so draw at most every 60 ms.
+    let timer = null;
+    const soon = () => { if (!timer) timer = setTimeout(() => { timer = null; show(); }, 60); };
+    const took = () => Math.round((Date.now() - started) / 1000);
+    try {
+      await saveChat(id, history);
+      await streamChat({
+        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch,
+        messages: toApiMessages(settingsRef.current.rules, history),
+        onThinking: (x) => { reply = { ...reply, thinking: (reply.thinking || '') + x }; soon(); },
+        onText: (x) => {
+          const next = reply.content + x;
+          if (reply.took === undefined && (reply.thinking || splitThinking(next).thinking) && splitThinking(next).content) reply = { ...reply, took: took() };
+          reply = { ...reply, content: next };
+          soon();
+        },
+      });
+      if (!splitThinking(reply.content).content) reply = { ...reply, problem: 'No answer came back.' };
+    } catch (e) {
+      const stopped = mine.stop.signal.aborted;
+      if (!stopped || !reply.content) {
+        reply = { ...reply, problem: stopped ? 'You stopped this answer.' : e.fromOllama ? 'Ollama had a problem: ' + e.message : reply.content ? 'The connection dropped before the answer was finished.' : "Your PC didn't answer." };
+      }
+      if (!stopped && !e.fromOllama) connect();
+    }
+    clearTimeout(timer);
+    const { loading, ...done } = reply;
+    reply = done;
+    show();
+    // Skip saving if the chat was deleted while the answer was being written.
+    if (chatsRef.current.some((c) => c.id === id)) await saveChat(id, [...history, reply]);
+    if (run.current === mine) { run.current = null; setBusy(false); }
+    if (!reply.problem) {
+      setModels((all) => all.map((m) => (m.id === use ? { ...m, ready: true } : m)));
+      if (aloud && chatRef.current === id) speak(reply, splitThinking(reply.content).content);
+    }
+  }
+
+  function again(use = settingsRef.current.model) {
+    setPanel(null);
+    if (run.current) return;
+    const last = messages.findLastIndex((m) => m.role === 'user');
+    if (last < 0) return;
+    if (use !== settingsRef.current.model) update({ model: use });
+    answer(messages.slice(0, last + 1), use);
+  }
+
+  function stop() {
+    run.current?.stop.abort();
+    run.current = null;
+    setBusy(false);
+  }
+
+  // ---- Reading aloud ----
+
+  function hush() { Speaker.stop(); setSpeaking(null); }
+  function speak(m, text) {
+    if (speaking === m.id) return hush();
+    Speaker.stop();
+    // Listening leaves the speaker quiet, and this puts it back to normal.
+    try { ExpoSpeechRecognitionModule.setCategoryIOS({ category: 'playback', categoryOptions: [], mode: 'default' }); } catch {}
+    setSpeaking(m.id);
+    const over = () => setSpeaking((s) => (s === m.id ? null : s));
+    Speaker.speak(toSpeech(text), { onDone: over, onError: over });
+  }
+  function startVoice() { if (run.current) return; Keyboard.dismiss(); hush(); setPanel('voice'); }
+
+  function copy(m, text) {
+    Clipboard.setStringAsync(text);
+    setCopied(m.id);
+    setTimeout(() => setCopied((c) => (c === m.id ? null : c)), 1500);
+  }
+
+  // ---- Chats ----
+
+  function goTo(id, next) {
+    stop(); hush();
+    chatRef.current = id;
+    setChatId(id); setMessages(next); setEditing(null); setPanel(null); setInSettings(false);
+    follow.current = true; setAway(false);
+  }
+  const startNew = () => goTo(newId(), []);
+  async function openChat(id) {
+    if (id === chatRef.current) return setPanel(null);
+    const saved = await loadChat(id);
+    goTo(id, saved);
+  }
+
+  function menu(options, title) {
+    const buttons = [...options, { text: 'Cancel', style: 'cancel' }];
+    if (Platform.OS !== 'ios') return Alert.alert(title, undefined, buttons);
+    ActionSheetIOS.showActionSheetWithOptions({
+      title, options: buttons.map((b) => b.text), cancelButtonIndex: buttons.length - 1,
+      destructiveButtonIndex: buttons.findIndex((b) => b.style === 'destructive'), userInterfaceStyle: t.dark ? 'dark' : 'light',
+    }, (i) => buttons[i].onPress?.());
+  }
+  const changeChat = (id, change) => keepChats(chatsRef.current.map((c) => (c.id === id ? { ...c, ...change } : c)));
+  const chatMenu = (c) => menu([
+    { text: c.pinned ? 'Unpin' : 'Pin', onPress: () => changeChat(c.id, { pinned: !c.pinned, at: chatTime(c) }) },
+    { text: 'Rename', onPress: () => Alert.prompt('Rename chat', undefined, (title) => title.trim() && changeChat(c.id, { title: title.trim() }), 'plain-text', c.title) },
+    { text: 'Delete', style: 'destructive', onPress: () => Alert.alert('Delete this chat?', c.title + "\n\nThis can't be undone.", [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: async () => {
+        keepChats(chatsRef.current.filter((x) => x.id !== c.id));
+        if (c.id === chatRef.current) startNew();
+        await removeChat(c.id);
+      } },
+    ]) },
+  ], c.title);
+
+  const messageMenu = (m) => menu([
+    ...(m.content ? [{ text: 'Copy', onPress: () => Clipboard.setStringAsync(m.content) }] : []),
+    { text: 'Edit and ask again', onPress: () => { stop(); setEditing(m.id); setDraft(m.content); setPhoto(m.image || null); input.current?.focus(); } },
+  ]);
+
+  const renameModel = (m) => Alert.prompt('Name this model', m.id, (name) => {
+    const { [m.id]: gone, ...names } = settingsRef.current.names;
+    update({ names: name.trim() ? { ...names, [m.id]: name.trim() } : names });
+  }, 'plain-text', nameOf(m.id));
+
   async function pickPhoto(fromCamera) {
+    setPanel(null);
     if (fromCamera) {
       const p = await ImagePicker.requestCameraPermissionsAsync();
       if (!p.granted) return Alert.alert('Camera access is off', 'Turn it on in iPhone Settings.');
@@ -65,185 +286,147 @@ function Main() {
     if (!r.canceled) setPhoto(r.assets[0].base64);
   }
 
-  const choosePhoto = () => Alert.alert('Add a photo', undefined, [
-    { text: 'Take photo', onPress: () => pickPhoto(true) },
-    { text: 'Choose from library', onPress: () => pickPhoto(false) },
-    { text: 'Cancel', style: 'cancel' },
-  ]);
+  // ---- The screen ----
 
-  async function send() {
-    const text = draft.trim();
-    if ((!text && !photo) || busy) return;
-    if (!settings.model) return Alert.alert('No model yet', 'Open Settings and tap Connect.');
-    const id = chatId;
-    const history = [...messages, { id: newId(), role: 'user', content: text, image: photo }];
-    const reply = { id: newId(), role: 'assistant', content: '' };
-    setMessages([...history, reply]);
-    setDraft('');
-    setPhoto(null);
-    setBusy(true);
-    if (!chatsRef.current.some((c) => c.id === id)) {
-      keepChats([{ id, title: (text || 'Photo').slice(0, 40) }, ...chatsRef.current]);
-    }
-    await saveChat(id, history);
-    abort.current = new AbortController();
-    try {
-      await streamChat({
-        address: settings.address,
-        model: settings.model,
-        messages: toApiMessages(settings.rules, history),
-        signal: abort.current.signal,
-        fetchFn: streamingFetch,
-        onText: (t) => { reply.content += t; setMessages([...history, { ...reply }]); },
-      });
-      if (!reply.content) { reply.content = 'No answer came back. Try again.'; reply.error = true; }
-    } catch (e) {
-      if (!abort.current.signal.aborted) {
-        reply.content += (reply.content ? '\n\n' : '') + 'Error: ' + e.message;
-        reply.error = true;
-      } else if (!reply.content) { reply.content = 'Stopped.'; reply.error = true; }
-    }
-    setMessages([...history, { ...reply }]);
-    await saveChat(id, [...history, reply]);
-    setBusy(false);
-  }
-
-  function startNew() {
-    if (busy) return;
-    setChatId(newId()); setMessages([]); setPhoto(null); setScreen(null);
-  }
-
-  async function open(id) {
-    if (busy) return;
-    setChatId(id); setMessages(await loadChat(id)); setScreen(null);
-  }
-
-  const confirmDelete = (c) => Alert.alert('Delete this chat?', c.title, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: async () => {
-      await removeChat(c.id);
-      keepChats(chatsRef.current.filter((x) => x.id !== c.id));
-      if (c.id === chatId) { setChatId(newId()); setMessages([]); }
-    } },
-  ]);
-
-  if (!settings) return null;
+  const close = () => setPanel(null);
+  const openPanel = (name) => { Keyboard.dismiss(); setPanel(name); };
+  const home = !messages.length;
+  const latest = useMemo(() => [...chats].sort((a, b) => chatTime(b) - chatTime(a))[0], [chats]);
+  const hour = new Date().getHours();
+  const hello = (hour < 4 ? 'Evening' : hour < 12 ? 'Morning' : hour < 18 ? 'Afternoon' : 'Evening');
+  const greeting = settings.you.trim() ? hello + ', ' + settings.you.trim() + '.' : 'Good ' + hello.toLowerCase() + '.';
+  const headline = { fontSize: 34, lineHeight: 38, letterSpacing: -0.3 };
+  const houseHeight = Math.min(win.width * (400 / 390), win.height - 430);
 
   return (
-    <SafeAreaView style={s.screen}>
-      <StatusBar style="light" />
-      <View style={s.header}>
-        <Pressable onPress={() => !busy && setScreen('chats')} hitSlop={10}><Text style={s.link}>Chats</Text></Pressable>
-        <Text style={s.title} numberOfLines={1}>{settings.model.split('/').pop() || 'HomeBrain'}</Text>
-        <Pressable onPress={() => setScreen('settings')} hitSlop={10}><Text style={s.link}>Settings</Text></Pressable>
-      </View>
-      {!!status && <Text style={s.status}>{status}</Text>}
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      {home && !typing && <View style={{ position: 'absolute', top: 0, left: 0, right: 0 }}><House lit={pc === 'on'} width={win.width} height={houseHeight} /></View>}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: inset.top + 4, paddingHorizontal: 12, paddingBottom: 6 }}>
+          <IconButton icon="menu" label="Open chats" bg={t.surf} onPress={() => openPanel('drawer')} />
+          <Pressable accessibilityRole="button" accessibilityLabel={PC_LABEL[pc]} accessibilityHint="Shows the connection" onPress={() => (pc === 'setup' ? setInSettings(true) : openPanel('pc'))}
+            style={({ pressed }) => ({ minHeight: 44, borderRadius: 22, paddingLeft: 12, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.surf, opacity: pressed ? 0.7 : 1 })}>
+            <HouseGlyph lit={pc === 'on'} /><T bold style={{ fontSize: 15 }}>{PC_LABEL[pc]}</T>
+          </Pressable>
+          <IconButton icon="compose" label="New chat" bg={t.surf} onPress={startNew} />
+        </View>
 
-      <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <FlatList
-          ref={list}
-          data={messages}
-          keyExtractor={(m) => m.id}
-          contentContainerStyle={s.list}
-          onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
-          ListEmptyComponent={<Text style={s.empty}>Ask your PC anything.</Text>}
-          renderItem={({ item }) => (
-            <View style={[s.bubble, item.role === 'user' ? s.mine : s.theirs]}>
-              {!!item.image && <Image source={{ uri: 'data:image/jpeg;base64,' + item.image }} style={s.photo} />}
-              {(!!item.content || item.role === 'assistant') && (
-                <Text selectable style={[s.text, item.error && s.error]}>{item.content || 'Thinking…'}</Text>
+        {home ? (
+          <Pressable accessible={false} onPress={Keyboard.dismiss} style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingBottom: 14 }}>
+            {pc === 'setup' ? (
+              <View style={{ gap: 12, alignItems: 'flex-start' }}>
+                <T head style={headline}>Let's find your PC.</T>
+                <T mut>HomeBrain talks to the models on your own computer. Add its Tailscale address once, and you're set.</T>
+                <Pill main title="Add the address" onPress={() => setInSettings(true)} />
+              </View>
+            ) : pc === 'off' ? (
+              <View style={{ gap: 12 }}>
+                <T head style={headline}>Your PC isn't answering.</T>
+                <T mut>It may be asleep, or Tailscale may be off on this phone. You can still read old chats, and anything you type stays here.</T>
+                <View style={{ flexDirection: 'row', gap: 10 }}><Pill main title="Try again" onPress={connect} /><Pill title="What to check" onPress={() => openPanel('pc')} /></View>
+              </View>
+            ) : (
+              <View>
+                <T head style={[headline, { marginBottom: 8 }]}>{greeting + '\n' + (pc === 'on' ? "The light's on." : 'Looking for your PC…')}</T>
+                {!typing && (
+                  <>
+                    {!!latest && <Starter icon="clock" title={'Pick up "' + latest.title + '"'} onPress={() => openChat(latest.id)} />}
+                    <Starter icon="camera" title="Ask about a photo" onPress={() => openPanel('add')} line={!!latest} />
+                    <Starter icon="wave" title="Talk instead of typing" onPress={startVoice} line />
+                  </>
+                )}
+              </View>
+            )}
+          </Pressable>
+        ) : (
+          <View style={{ flex: 1 }}>
+            <FlatList
+              ref={list} data={messages} keyExtractor={(m) => m.id} style={{ flex: 1 }}
+              contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 24, gap: 18 }}
+              keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" scrollEventThrottle={32}
+              onScroll={({ nativeEvent: e }) => {
+                const near = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height < 80;
+                if (!near && !follow.current) setAway(true);
+                if (near) { follow.current = true; setAway(false); }
+              }}
+              // Follow the newest words only until you scroll away yourself.
+              onScrollBeginDrag={() => { follow.current = false; }}
+              onContentSizeChange={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
+              onLayout={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
+              renderItem={({ item, index }) => (
+                <Message m={item} live={busy && index === messages.length - 1 && item.role === 'assistant'} last={index === messages.length - 1} names={settings.names}
+                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} />
               )}
-            </View>
-          )}
-        />
-        {!!photo && (
-          <Pressable onPress={() => setPhoto(null)} style={s.preview}>
-            <Image source={{ uri: 'data:image/jpeg;base64,' + photo }} style={s.thumb} />
-            <Text style={s.muted}>Tap to remove</Text>
-          </Pressable>
+            />
+            {away && (
+              <View style={{ position: 'absolute', bottom: 10, alignSelf: 'center' }}>
+                <IconButton icon="down" label="Go to the newest message" bg={t.raise} onPress={() => { follow.current = true; setAway(false); list.current?.scrollToEnd({ animated: true }); }} />
+              </View>
+            )}
+          </View>
         )}
-        <View style={s.bar}>
-          <Pressable onPress={choosePhoto} style={s.round}><Text style={s.roundText}>+</Text></Pressable>
-          <TextInput style={s.input} value={draft} onChangeText={setDraft} placeholder="Message" placeholderTextColor="#888" multiline />
-          <Pressable onPress={busy ? () => abort.current?.abort() : send} style={s.round}>
-            <Text style={s.roundText}>{busy ? '■' : '↑'}</Text>
-          </Pressable>
+
+        <View style={{ paddingHorizontal: 12, paddingBottom: typing ? 8 : Math.max(inset.bottom, 12) }}>
+          <Composer inputRef={input} draft={draft} setDraft={setDraft} photo={photo} onRemovePhoto={() => setPhoto(null)} editing={!!editing} onCancelEdit={() => { setEditing(null); setDraft(''); setPhoto(null); }}
+            model={nameOf(settings.model)} busy={busy} onAdd={() => openPanel('add')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')} onTalk={startVoice} onSend={() => ask(draft, { image: photo })} onStop={stop} />
         </View>
       </KeyboardAvoidingView>
 
-      <Modal visible={screen === 'chats'} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setScreen(null)}>
-        <View style={s.sheet}>
-          <View style={s.header}>
-            <Pressable onPress={startNew}><Text style={s.link}>New chat</Text></Pressable>
-            <Pressable onPress={() => setScreen(null)}><Text style={s.link}>Done</Text></Pressable>
-          </View>
-          <FlatList
-            data={chats}
-            keyExtractor={(c) => c.id}
-            ListEmptyComponent={<Text style={s.empty}>No saved chats yet.</Text>}
-            ListFooterComponent={chats.length ? <Text style={s.empty}>Hold a chat to delete it.</Text> : null}
-            renderItem={({ item }) => (
-              <Pressable onPress={() => open(item.id)} onLongPress={() => confirmDelete(item)} style={s.row}>
-                <Text style={s.text} numberOfLines={1}>{item.title}</Text>
-              </Pressable>
-            )}
-          />
-        </View>
-      </Modal>
-
-      <Modal visible={screen === 'settings'} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setScreen(null)}>
-        <ScrollView style={s.sheet} contentContainerStyle={s.form} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-          <Pressable onPress={() => { saveSettings(settings); setScreen(null); }} style={s.done}><Text style={s.link}>Done</Text></Pressable>
-          <Text style={s.label}>PC address</Text>
-          <TextInput style={s.field} value={settings.address} autoCapitalize="none" autoCorrect={false}
-            placeholder="http://your-pc:11434" placeholderTextColor="#888" keyboardType="url"
-            onChangeText={(address) => update({ ...settings, address })} />
-          <Pressable onPress={() => connect(settings)} style={s.button}><Text style={s.text}>Connect</Text></Pressable>
-          {!!status && <Text style={s.muted}>{status}</Text>}
-          <Text style={s.label}>Model</Text>
-          {models.map((m) => (
-            <Pressable key={m} onPress={() => update({ ...settings, model: m })} style={s.row}>
-              <Text style={s.text}>{(m === settings.model ? '✓ ' : '') + m}</Text>
-            </Pressable>
-          ))}
-          <Text style={s.label}>Guardrail rules</Text>
-          <TextInput style={[s.field, s.rules]} value={settings.rules} multiline
-            onChangeText={(rules) => update({ ...settings, rules })} />
-          <Pressable onPress={() => update({ ...settings, rules: DEFAULT_RULES })} style={s.button}><Text style={s.text}>Restore default rules</Text></Pressable>
-        </ScrollView>
-      </Modal>
-    </SafeAreaView>
+      {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
+      {inSettings && (
+        <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
+          onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
+      )}
+      {panel === 'models' && (
+        <Sheet title="Models on your PC" note="Hold a model to give it your own name." onClose={close} rows={models.map((m) => ({
+          name: nameOf(m.id), tag: m.id === settings.model ? 'In use' : '',
+          note: [settings.names[m.id] && m.id, m.vision && 'Reads photos', m.thinking && 'Shows its thinking', m.ready ? 'Ready now' : 'Takes a moment to load'].filter(Boolean).join('. ') + '.',
+          go: () => { update({ model: m.id }); close(); }, hold: () => renameModel(m),
+        }))} />
+      )}
+      {panel === 'add' && (
+        <Sheet title="Add to your question" onClose={close} rows={[
+          { name: 'Take a photo', note: 'Point at the thing and ask', go: () => pickPhoto(true) },
+          { name: 'Choose from library', note: 'One photo', go: () => pickPhoto(false) },
+        ]} />
+      )}
+      {panel === 'retry' && (
+        <Sheet title="Try that again" onClose={close} rows={[
+          { name: 'Shorter', note: 'Same answer, fewer words', go: () => { close(); ask('Make that shorter.'); } },
+          { name: 'More detail', note: 'Walk through each step', go: () => { close(); ask('Give me more detail.'); } },
+          { name: 'A fresh answer', note: 'Replaces this one', go: () => again() },
+          ...models.filter((m) => m.id !== settings.model).slice(0, 4).map((m) => ({ name: 'Ask ' + nameOf(m.id), note: 'Replaces this answer', go: () => again(m.id) })),
+        ]} />
+      )}
+      {panel === 'pc' && (pc === 'on' ? (
+        <Sheet title="Your PC is on" onClose={close} rows={[
+          { name: 'Connection', note: 'Reached your PC', tag: 'OK' },
+          { name: 'Ollama', note: models.length === 1 ? '1 chat model' : models.length + ' chat models', tag: models.length ? 'OK' : 'Add a model', bad: !models.length },
+          { name: 'Check again', note: 'Look for new models', go: connect },
+        ]} />
+      ) : (
+        <Sheet title={pc === 'checking' ? 'Looking for your PC…' : "Your PC isn't answering"} note="Check these in order. Anything you typed is still here." onClose={close} rows={[
+          { name: 'Is Tailscale on?', note: 'Open Tailscale on this phone and switch it on' },
+          { name: 'Is the PC awake?', note: 'Sleep cuts the link' },
+          { name: 'Is Ollama running?', note: 'Look for its icon by the clock on your PC' },
+        ]}>
+          <SheetRow name="Is the address right?" note={settings.address || 'No address yet'} go={() => { close(); setInSettings(true); }} />
+          <View style={{ paddingTop: 12 }}><Pill main title={pc === 'checking' ? 'Checking…' : 'Try again'} onPress={connect} /></View>
+        </Sheet>
+      ))}
+      {panel === 'voice' && <Voice onSend={(words) => { close(); ask(words, { aloud: true }); }} onType={(words) => { close(); if (words) setDraft(words); setTimeout(() => input.current?.focus(), 50); }} />}
+    </View>
   );
 }
 
-const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#111' },
-  flex: { flex: 1 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, gap: 12 },
-  title: { color: '#fff', fontSize: 16, fontWeight: '600', flexShrink: 1 },
-  link: { color: '#6cb2ff', fontSize: 16 },
-  status: { color: '#ffb454', paddingHorizontal: 14, paddingBottom: 8 },
-  list: { padding: 12, gap: 8 },
-  empty: { color: '#777', textAlign: 'center', marginTop: 40 },
-  bubble: { borderRadius: 16, padding: 12, maxWidth: '88%' },
-  mine: { alignSelf: 'flex-end', backgroundColor: '#1f4f82' },
-  theirs: { alignSelf: 'flex-start', backgroundColor: '#222' },
-  text: { color: '#eee', fontSize: 16 },
-  error: { color: '#ff8a80' },
-  muted: { color: '#999' },
-  photo: { width: 200, height: 200, borderRadius: 10, marginBottom: 6 },
-  preview: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
-  thumb: { width: 56, height: 56, borderRadius: 8 },
-  bar: { flexDirection: 'row', alignItems: 'flex-end', padding: 10, gap: 8 },
-  round: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#2a2a2a', alignItems: 'center', justifyContent: 'center' },
-  roundText: { color: '#fff', fontSize: 20 },
-  input: { flex: 1, color: '#fff', backgroundColor: '#1c1c1c', borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, maxHeight: 130, fontSize: 16 },
-  sheet: { flex: 1, backgroundColor: '#111' },
-  form: { padding: 16, gap: 10, paddingBottom: 60 },
-  done: { alignSelf: 'flex-end' },
-  label: { color: '#999', marginTop: 10 },
-  field: { color: '#fff', backgroundColor: '#1c1c1c', borderRadius: 10, padding: 12, fontSize: 16 },
-  rules: { minHeight: 160, textAlignVertical: 'top' },
-  button: { backgroundColor: '#2a2a2a', borderRadius: 10, padding: 12, alignItems: 'center' },
-  row: { padding: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#333' },
-});
+function Starter({ icon, title, onPress, line }) {
+  return (
+    <Theme.Consumer>
+      {(t) => (
+        <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: line ? 1 : 0, borderTopColor: t.line, opacity: pressed ? 0.6 : 1 })}>
+          <Icon name={icon} size={22} color={t.mut} /><T numberOfLines={1} style={{ flex: 1 }}>{title}</T>
+        </Pressable>
+      )}
+    </Theme.Consumer>
+  );
+}
