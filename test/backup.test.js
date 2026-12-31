@@ -42,7 +42,6 @@ test('a new phone gets everything back', async () => {
   await addMemory(old.store, 'Likes tea');
   await old.store.setItem('assistants', JSON.stringify([{ id: 'x', name: 'Coder' }]));
   await old.store.setItem('projects', JSON.stringify([{ id: 'p', name: 'House', files: [{ text: 'plan' }] }]));
-  await old.backup.markAll();
   await old.backup.sync();
   assert.equal(await old.backup.waiting(), 0);
 
@@ -77,7 +76,6 @@ test('restore keeps the phone copy, and skips a chat that is waiting to be delet
   const p = await pc();
   const a = phone(p.helperFetch);
   await a.chats.saveIndex([{ id: 'c1', title: 'One' }, { id: 'c2', title: 'Two' }]);
-  await a.backup.markAll();
   await a.backup.sync();
   await a.chats.saveChat('c1', messages);
   await a.chats.saveIndex([{ id: 'c1', title: 'Renamed' }]);
@@ -93,4 +91,18 @@ test('refuses odd names and things that are not chats', async () => {
   assert.equal(await status('/backup/chats/..%2Fmemories'), 400);
   assert.equal(await status('/backup/docs/settings'), 404);
   assert.equal(await status('/backup/chats/c1', { method: 'PUT', body: '{"entry":{"id":"c2"},"messages":[]}' }), 400);
+});
+
+test('a new phone adding a memory before restoring does not wipe the ones on the PC', async () => {
+  const p = await pc();
+  const old = phone(p.helperFetch);
+  await addMemory(old.store, 'Likes tea');
+  await old.backup.sync();
+  const fresh = phone(p.helperFetch);
+  await addMemory(fresh.store, 'Has a dog');
+  await fresh.backup.listChanged('memories');
+  assert.equal(await fresh.backup.sync(), true);
+  const again = phone(p.helperFetch);
+  await again.backup.restore();
+  assert.deepEqual((await loadMemories(again.store)).map((m) => m.text).sort(), ['Has a dog', 'Likes tea']);
 });

@@ -12,12 +12,17 @@ import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { Composer } from './src/Composer';
 import { answer as getAnswer } from './src/answer';
+import { createBackup } from './src/backup';
+import { BackupSheet } from './src/BackupSheet';
 import { Drawer } from './src/Drawer';
 import { MemorySheet, SearchSheet } from './src/Extras';
 import { House, HouseGlyph } from './src/House';
 import { addMemory, loadMemories, removeMemory } from './src/memory';
 import { Message } from './src/Message';
 import { searchOn, stripCitations, withoutOldCitations } from './src/search';
+import { PcControl } from './src/PcControl';
+import { pcTurn } from './src/pcTurn';
+import { helperFetch, helperJson, helperStatus } from './src/helper';
 import { Settings } from './src/Settings';
 import { Voice } from './src/Voice';
 import { chatTime, newId } from './src/chats';
@@ -26,6 +31,8 @@ import { listModels, modelName, splitThinking, toApiMessages } from './src/ollam
 import { loadChat, loadIndex, loadSettings, removeChat, saveChat, saveIndex, saveSettings } from './src/storage';
 import { HEAD, pickTheme, Theme } from './src/theme';
 import { Icon, IconButton, Pill, Sheet, SheetRow, T } from './src/ui';
+
+const backup = createBackup({ store: AsyncStorage, chats: { loadIndex, saveIndex, loadChat, saveChat }, helperFetch });
 
 export default function App() {
   const [settings, setSettings] = useState(null);
@@ -57,8 +64,9 @@ function Main({ settings, setSettings, t }) {
   const [photo, setPhoto] = useState(null);
   const [editing, setEditing] = useState(null); // the message being rewritten
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'memory' | 'search' | null
+  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'memory' | 'search' | 'backup' | null
   const [inSettings, setInSettings] = useState(false);
+  const [pcMode, setPcMode] = useState(false); // this chat may act on the PC
   const [speaking, setSpeaking] = useState(null);
   const [copied, setCopied] = useState(null);
   const [memories, setMemories] = useState([]);
@@ -74,6 +82,7 @@ function Main({ settings, setSettings, t }) {
   const list = useRef(null);
   const input = useRef(null);
   const follow = useRef(true);
+  const decide = useRef(null); // { id, answer } while a PC action waits for a tap
 
   const update = (change) => {
     const next = { ...settingsRef.current, ...change };
@@ -81,9 +90,16 @@ function Main({ settings, setSettings, t }) {
     setSettings(next);
     saveSettings(next);
   };
-  const keepChats = (next) => { chatsRef.current = next; setChats(next); saveIndex(next); };
+  const keepChats = (next) => { chatsRef.current = next; setChats(next); return saveIndex(next); };
   const searching = searchOn({ here: searchHere, always: settings.search, hasFiles: messages.some((m) => m.files?.length) });
   const nameOf = (id) => modelName(id, settings.names);
+
+  // ---- Backup ----
+
+  // Sends waiting changes to the PC. If it can't be reached they wait for the next try.
+  const sync = () => { if (settingsRef.current.backup) backup.sync().catch(() => {}); };
+  async function kept(id) { await backup.chatSaved(id); sync(); }
+  async function keepMemories(next) { setMemories(next); await backup.listChanged('memories'); sync(); }
 
   // ---- The PC ----
 
@@ -99,6 +115,7 @@ function Main({ settings, setSettings, t }) {
       setModels(found);
       if (found.length && !found.some((m) => m.id === s.model)) update({ model: (found.find((m) => m.ready) || found[0]).id });
       setPc('on');
+      sync();
       return found.length > 0;
     } catch {
       if (turn === check.current) setPc('off');
@@ -136,9 +153,17 @@ function Main({ settings, setSettings, t }) {
         other ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch', onPress: () => { update({ model: other.id }); } }] : undefined);
       return false;
     }
+    if (pcMode && (image || models.find((m) => m.id === use)?.tools === false)) {
+      keep();
+      const other = models.find((m) => m.tools);
+      if (image) Alert.alert("Photos can't be used with PC control", 'Remove the photo, or turn off PC control for this chat.');
+      else Alert.alert(nameOf(use) + " can't control your PC", other ? 'Switch to ' + nameOf(other.id) + '?' : 'It needs a model that can use tools. You can add one in Ollama.',
+        other ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch', onPress: () => update({ model: other.id }) }] : undefined);
+      return false;
+    }
     const at = editing ? messages.findIndex((m) => m.id === editing) : -1;
     const before = at >= 0 ? messages.slice(0, at) : messages;
-    const question = { ...(at >= 0 ? messages[at] : { id: newId(), role: 'user' }), content: text, image };
+    const question = { ...(at >= 0 ? messages[at] : { id: newId(), role: 'user' }), content: text, image, pc: pcMode || undefined };
     setDraft(''); setPhoto(null); setEditing(null);
     answer([...before, question], use, aloud);
     return true;
@@ -152,7 +177,8 @@ function Main({ settings, setSettings, t }) {
     hush();
     const started = Date.now();
     const known = models.find((m) => m.id === use);
-    let reply = { id: newId(), role: 'assistant', content: '', model: use, loading: known ? !known.ready : false };
+    const onPc = !!history[history.length - 1].pc;
+    let reply = { id: newId(), role: 'assistant', content: '', model: use, pc: onPc || undefined, loading: known ? !known.ready : false };
     const show = () => { if (chatRef.current === id) setMessages([...history, reply]); };
     follow.current = true;
     setAway(false);
@@ -169,12 +195,8 @@ function Main({ settings, setSettings, t }) {
     const took = () => Math.round((Date.now() - started) / 1000);
     try {
       await saveChat(id, history);
-      const found = await getAnswer({
-        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch, capabilities: known?.can,
-        messages: toApiMessages(settingsRef.current.rules, withoutOldCitations(history)),
-        search: searchOn({ here: searchHere, always: settingsRef.current.search, hasFiles: history.some((m) => m.files?.length) }),
-        memory: settingsRef.current.memory, memories,
-        onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
+      const talk = {
+        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch,
         onThinking: (x) => { reply = { ...reply, thinking: (reply.thinking || '') + x }; soon(); },
         onText: (x) => {
           const next = reply.content + x;
@@ -182,24 +204,41 @@ function Main({ settings, setSettings, t }) {
           reply = { ...reply, content: next };
           soon();
         },
-      });
-      if (found.sources.length) reply = { ...reply, sources: found.sources };
-      if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
-      if (found.searchError) reply = { ...reply, searchError: found.searchError };
-      if (!splitThinking(reply.content).content) reply = { ...reply, problem: 'No answer came back.' };
+      };
+      if (onPc) {
+        await pcTurn({
+          ...talk, helperJson, rules: settingsRef.current.rules, history: history.slice(0, -1), request: history[history.length - 1].content,
+          onStep: (steps) => { reply = { ...reply, steps: steps.map((s) => ({ ...s })) }; show(); },
+          askApproval: (action) => new Promise((answer) => { decide.current = { id: action.id, answer }; }),
+        });
+      } else {
+        const search = searchOn({ here: searchHere, always: settingsRef.current.search, hasFiles: history.some((m) => m.files?.length || m.pc) });
+        // What the PC showed in this chat stays out of a turn that can search the web.
+        const shared = search ? history.filter((m) => !m.pc) : history;
+        const found = await getAnswer({
+          ...talk, capabilities: known?.can, search, memory: settingsRef.current.memory, memories,
+          messages: toApiMessages(settingsRef.current.rules, withoutOldCitations(shared)),
+          onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
+        });
+        if (found.sources.length) reply = { ...reply, sources: found.sources };
+        if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
+        if (found.searchError) reply = { ...reply, searchError: found.searchError };
+      }
+      if (!splitThinking(reply.content).content && !reply.steps?.length) reply = { ...reply, problem: 'No answer came back.' };
     } catch (e) {
       const stopped = mine.stop.signal.aborted;
       if (!stopped || !reply.content) {
-        reply = { ...reply, problem: stopped ? 'You stopped this answer.' : e.fromOllama ? 'Ollama had a problem: ' + e.message : reply.content ? 'The connection dropped before the answer was finished.' : "Your PC didn't answer." };
+        reply = { ...reply, problem: stopped ? 'You stopped this answer.' : e.status || e.notPaired || e.helperDown ? e.message : e.fromOllama ? 'Ollama had a problem: ' + e.message : reply.content ? 'The connection dropped before the answer was finished.' : "Your PC didn't answer." };
       }
-      if (!stopped && !e.fromOllama) connect();
+      if (e.notPaired || e.status === 401) setPanel('control');
+      else if (!stopped && !e.fromOllama && !e.status) connect();
     }
     clearTimeout(timer);
     const { loading, activity, ...done } = reply;
     reply = done;
     show();
     // Skip saving if the chat was deleted while the answer was being written.
-    if (chatsRef.current.some((c) => c.id === id)) await saveChat(id, [...history, reply]);
+    if (chatsRef.current.some((c) => c.id === id)) { await saveChat(id, [...history, reply]); kept(id); }
     if (run.current === mine) { run.current = null; setBusy(false); }
     if (!reply.problem) {
       setModels((all) => all.map((m) => (m.id === use ? { ...m, ready: true } : m)));
@@ -220,6 +259,20 @@ function Main({ settings, setSettings, t }) {
     run.current?.stop.abort();
     run.current = null;
     setBusy(false);
+  }
+
+  function decideStep(id, yes) {
+    const d = decide.current;
+    if (!d || d.id !== id) return;
+    decide.current = null;
+    d.answer(yes);
+  }
+
+  // Off for every new chat. The PC is asked only when it's on.
+  async function togglePc() {
+    if (pcMode) { setPcMode(false); return close(); }
+    if ((await helperStatus()) !== 'ready') return setPanel('control');
+    setPcMode(true); close();
   }
 
   // ---- Reading aloud ----
@@ -246,11 +299,12 @@ function Main({ settings, setSettings, t }) {
 
   // The answer to "Remember this?". Nothing is saved without it.
   async function remember(m, yes) {
-    if (yes) setMemories(await addMemory(AsyncStorage, m.suggestion));
+    if (yes) keepMemories(await addMemory(AsyncStorage, m.suggestion));
     const id = chatRef.current;
     const next = messages.map((x) => (x.id === m.id ? { ...x, remembered: yes } : x));
     setMessages(next);
     await saveChat(id, next);
+    kept(id);
   }
 
   // ---- Chats ----
@@ -258,7 +312,7 @@ function Main({ settings, setSettings, t }) {
   function goTo(id, next) {
     stop(); hush();
     chatRef.current = id;
-    setChatId(id); setMessages(next); setEditing(null); setPanel(null); setInSettings(false);
+    setChatId(id); setMessages(next); setEditing(null); setPanel(null); setInSettings(false); setPcMode(!!next[next.length - 1]?.pc);
     follow.current = true; setAway(false);
   }
   const startNew = () => { setSearchHere(null); goTo(newId(), []); };
@@ -277,7 +331,7 @@ function Main({ settings, setSettings, t }) {
       destructiveButtonIndex: buttons.findIndex((b) => b.style === 'destructive'), userInterfaceStyle: t.dark ? 'dark' : 'light',
     }, (i) => buttons[i].onPress?.());
   }
-  const changeChat = (id, change) => keepChats(chatsRef.current.map((c) => (c.id === id ? { ...c, ...change } : c)));
+  const changeChat = async (id, change) => { await keepChats(chatsRef.current.map((c) => (c.id === id ? { ...c, ...change } : c))); kept(id); };
   const chatMenu = (c) => menu([
     { text: c.pinned ? 'Unpin' : 'Pin', onPress: () => changeChat(c.id, { pinned: !c.pinned, at: chatTime(c) }) },
     { text: 'Rename', onPress: () => Alert.prompt('Rename chat', undefined, (title) => title.trim() && changeChat(c.id, { title: title.trim() }), 'plain-text', c.title) },
@@ -287,6 +341,8 @@ function Main({ settings, setSettings, t }) {
         keepChats(chatsRef.current.filter((x) => x.id !== c.id));
         if (c.id === chatRef.current) startNew();
         await removeChat(c.id);
+        await backup.chatDeleted(c.id);
+        sync();
       } },
     ]) },
   ], c.title);
@@ -382,7 +438,7 @@ function Main({ settings, setSettings, t }) {
               onLayout={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
               renderItem={({ item, index }) => (
                 <Message m={item} live={busy && index === messages.length - 1 && item.role === 'assistant'} last={index === messages.length - 1} names={settings.names}
-                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} onRemember={remember} busy={busy} />
+                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} onRemember={remember} busy={busy} onDecide={decideStep} />
               )}
             />
             {away && (
@@ -394,7 +450,7 @@ function Main({ settings, setSettings, t }) {
         )}
 
         <View style={{ paddingHorizontal: 12, paddingBottom: typing ? 8 : Math.max(inset.bottom, 12) }}>
-          <Composer inputRef={input} draft={draft} setDraft={setDraft} photo={photo} onRemovePhoto={() => setPhoto(null)} editing={!!editing} onCancelEdit={() => { setEditing(null); setDraft(''); setPhoto(null); }}
+          <Composer inputRef={input} draft={draft} setDraft={setDraft} photo={photo} onRemovePhoto={() => setPhoto(null)} pcMode={pcMode} onPcOff={() => setPcMode(false)} editing={!!editing} onCancelEdit={() => { setEditing(null); setDraft(''); setPhoto(null); }}
             model={nameOf(settings.model)} busy={busy} onAdd={() => openPanel('add')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')} onTalk={startVoice} onSend={() => ask(draft, { image: photo })} onStop={stop} />
         </View>
       </KeyboardAvoidingView>
@@ -402,7 +458,8 @@ function Main({ settings, setSettings, t }) {
       {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
       {inSettings && (
         <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
-          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')}
+          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')}
+          onControl={() => openPanel('control')}
           onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
       )}
       {panel === 'models' && (
@@ -416,13 +473,18 @@ function Main({ settings, setSettings, t }) {
         <Sheet title="Add to your question" onClose={close} rows={[
           { name: 'Take a photo', note: 'Point at the thing and ask', go: () => pickPhoto(true) },
           { name: 'Choose from library', note: 'One photo', go: () => pickPhoto(false) },
-          { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { setSearchHere(!searching); close(); } },
+          { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { if (!searching) setPcMode(false); setSearchHere(!searching); close(); } },
+          { name: 'Do it on my PC', note: 'Find files, open apps, music, power. You approve every change.', tag: pcMode ? 'On' : '', go: togglePc },
         ]} />
+      )}
+      {panel === 'backup' && (
+        <BackupSheet backup={backup} on={settings.backup} onChange={(on) => { update({ backup: on }); sync(); }} onConnect={() => openPanel('control')} onClose={close}
+          onRestored={async () => { const c = await loadIndex(); chatsRef.current = c; setChats(c); setMemories(await loadMemories(AsyncStorage)); }} />
       )}
       {panel === 'search' && <SearchSheet on={settings.search} onChange={(search) => update({ search })} onClose={close} />}
       {panel === 'memory' && (
         <MemorySheet on={settings.memory} facts={memories} onChange={(memory) => update({ memory })} onClose={close}
-          onAdd={async (text) => setMemories(await addMemory(AsyncStorage, text))} onRemove={async (id) => setMemories(await removeMemory(AsyncStorage, id))} />
+          onAdd={async (text) => keepMemories(await addMemory(AsyncStorage, text))} onRemove={async (id) => keepMemories(await removeMemory(AsyncStorage, id))} />
       )}
       {panel === 'retry' && (
         <Sheet title="Try that again" onClose={close} rows={[
@@ -448,6 +510,7 @@ function Main({ settings, setSettings, t }) {
           <View style={{ paddingTop: 12 }}><Pill main title={pc === 'checking' ? 'Checking…' : 'Try again'} onPress={connect} /></View>
         </Sheet>
       ))}
+      {panel === 'control' && <PcControl onClose={close} />}
       {panel === 'voice' && <Voice onSend={(words) => { close(); ask(words, { aloud: true }); }} onType={(words) => { close(); if (words) setDraft(words); setTimeout(() => input.current?.focus(), 50); }} />}
     </View>
   );

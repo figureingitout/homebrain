@@ -4,6 +4,7 @@ import { mergeMemories } from './memory.js';
 
 const PENDING = 'backup:pending';
 const LAST = 'backup:last';
+const STARTED = 'backup:started'; // Set once everything already on the phone has been queued.
 const LISTS = ['assistants', 'projects']; // Items in these are matched by id.
 const DOCS = ['memories', ...LISTS];
 
@@ -38,9 +39,33 @@ export function createBackup({ store, chats, helperFetch }) {
     return res.json();
   }
 
+  // Adds memories, assistants and projects that are on the PC and missing here.
+  async function joinLists() {
+    await mergeMemories(store, await call('/backup/docs/memories'));
+    for (const name of LISTS) {
+      const saved = await call('/backup/docs/' + name);
+      const here = await readList(name);
+      const extra = saved.filter((a) => !here.some((b) => b.id === a.id));
+      if (extra.length) await store.setItem(name, JSON.stringify([...here, ...extra]));
+    }
+  }
+
+  async function markAll() {
+    for (const c of await chats.loadIndex()) await mark(c.id, 'save');
+    for (const name of DOCS) if ((await readList(name)).length) await mark(name, 'doc');
+  }
+
   async function upload() {
+    let joined = false;
+    if (!(await store.getItem(STARTED))) {
+      // Lists are copied whole, so take in what the PC already has before replacing its copy.
+      await joinLists();
+      await markAll();
+      await store.setItem(STARTED, '1');
+      joined = true;
+    }
     const pending = Object.entries(await readPending());
-    if (!pending.length) return;
+    if (!pending.length) return joined;
     const index = await chats.loadIndex();
     for (const [id, { kind, stamp }] of pending) {
       if (kind === 'doc') await call('/backup/docs/' + id, 'PUT', await readList(id));
@@ -52,6 +77,7 @@ export function createBackup({ store, chats, helperFetch }) {
       await settle(id, stamp);
     }
     await store.setItem(LAST, String(Date.now()));
+    return joined;
   }
 
   return {
@@ -62,16 +88,14 @@ export function createBackup({ store, chats, helperFetch }) {
     waiting: async () => Object.keys(await readPending()).length,
 
     // Run when the app opens and after each answer. Throws if the PC can't be reached; the changes keep waiting.
+    // Resolves to true if memories, assistants or projects may have come in from the PC.
     sync() {
       if (!running) running = upload().finally(() => { running = null; });
       return running;
     },
 
-    // The first time backup is turned on, everything already on the phone goes across.
-    async markAll() {
-      for (const c of await chats.loadIndex()) await mark(c.id, 'save');
-      for (const name of DOCS) if ((await readList(name)).length) await mark(name, 'doc');
-    },
+    // Run after connecting to a PC. It may have no copy yet, or one from an earlier phone.
+    startOver: () => store.removeItem(STARTED),
 
     // Adds chats that are missing from this phone. Never replaces or removes one that is here.
     async restore() {
@@ -87,13 +111,7 @@ export function createBackup({ store, chats, helperFetch }) {
       }
       // Read the list again: a chat may have been started while the others were coming in.
       if (added.length) await chats.saveIndex([...await chats.loadIndex(), ...added]);
-      await mergeMemories(store, await call('/backup/docs/memories'));
-      for (const name of LISTS) {
-        const saved = await call('/backup/docs/' + name);
-        const here = await readList(name);
-        const extra = saved.filter((a) => !here.some((b) => b.id === a.id));
-        if (extra.length) await store.setItem(name, JSON.stringify([...here, ...extra]));
-      }
+      await joinLists();
       return added.length;
     },
   };

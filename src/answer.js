@@ -37,7 +37,7 @@ export async function modelCan({ address, model, fetchFn }) {
 }
 
 // One streamed reply from the model, gathered up as well as passed along.
-async function chatRound({ onText, onThinking, ...request }) {
+export async function chatRound({ onText, onThinking, ...request }) {
   const out = { content: '', thinking: '', calls: [] };
   await streamChat({
     ...request,
