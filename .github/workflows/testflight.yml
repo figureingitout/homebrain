@@ -8,6 +8,11 @@ on:
         description: Send the build to TestFlight
         type: boolean
         default: true
+      runner:
+        description: Which Mac to use (try the other one if it stays queued)
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
@@ -16,8 +21,8 @@ concurrency: testflight
 
 jobs:
   ios:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
     env:
       EXPO_NO_TELEMETRY: "1"
     steps:
