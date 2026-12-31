@@ -50,7 +50,8 @@ async function ask(model, request) {
   return { calls, text };
 }
 
-const names = process.argv.slice(2).length ? process.argv.slice(2) : await listModels(address, fetch);
+const names = process.argv.slice(2).length ? process.argv.slice(2) : (await listModels(address, fetch, 30000)).map((m) => m.id);
+if (!names.length) console.log('No chat models found.');
 for (const model of names) {
   if (!(await modelCan({ address, model, fetchFn: fetch })).includes('tools')) { console.log(model + ': cannot use tools'); continue; }
   let right = 0; const missed = []; const times = [];

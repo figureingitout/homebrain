@@ -70,6 +70,7 @@ export function runWindows(name, args = {}) {
   }
   return new Promise((resolve, reject) => {
     execFile(PS, command(name), { ...options, timeout: 30000, maxBuffer: 8e6 }, (err, out, errText) => {
+      if (err?.code === 'ENOENT') return reject(new Error('Windows PowerShell was not found.'));
       if (err) return reject(new Error(String(errText).trim().split('\n')[0] || 'Windows did not answer in time.'));
       try { resolve(out.trim() ? JSON.parse(out) : {}); } catch { reject(new Error('Windows gave an answer the helper could not read.')); }
     });

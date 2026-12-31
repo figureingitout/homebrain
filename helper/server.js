@@ -1,8 +1,9 @@
-// Starts the PC helper. Also: node server.js --pair | --off | --on | --unpair | --state
+// Starts the PC helper. Also: node server.js --pair | --off | --on | --unpair | --state | --push-key <file> <team ID>
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { saveKey } from './notify.js';
 import { createHelper, isTailscale, makeLog, startPairing, PORT } from './core.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,7 @@ const commands = {
     + startPairing(dataDir).replace(/(\d{4})(\d{4})/, '$1 $2') + '\n\n  It works once, for 10 minutes. It replaces any phone that was connected before.\n'),
   '--off': () => { fs.writeFileSync(offFile, ''); makeLog(dataDir)({ type: 'switch', on: false, at_pc: true }); console.log('\n  PC control is off. Only this PC can turn it back on.\n'); },
   '--on': () => { fs.rmSync(offFile, { force: true }); makeLog(dataDir)({ type: 'switch', on: true, at_pc: true }); console.log('\n  PC control is allowed again.\n'); },
+  '--push-key': () => { saveKey(dataDir, process.argv[3] || '', process.argv[4]); console.log('\n  The Apple key is saved. Notifications can now be sent.\n'); },
   '--unpair': () => { fs.rmSync(path.join(dataDir, 'phone.json'), { force: true }); console.log('\n  The phone was disconnected.\n'); },
   '--state': () => console.log(JSON.stringify({ paired: fs.existsSync(path.join(dataDir, 'phone.json')), offAtPc: fs.existsSync(offFile), tailscale: !!tailscaleIp() })),
 };
