@@ -67,7 +67,14 @@ jobs:
 
       - name: Install pods
         working-directory: ios
-        run: pod install
+        timeout-minutes: 25
+        # A download sometimes hangs, so stop it after 12 minutes and try once more.
+        run: |
+          for try in 1 2; do
+            perl -e 'alarm shift; exec @ARGV' 720 pod install && exit 0
+            echo "::warning::pod install did not finish (try $try)"
+          done
+          exit 1
 
       # Not signed here. The upload step signs it with Apple's cloud-managed certificate.
       - name: Compile
