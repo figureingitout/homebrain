@@ -17,7 +17,8 @@ on:
 permissions:
   contents: read
 
-concurrency: testflight
+# Uploads run one at a time. Test builds never hold up an upload or another branch.
+concurrency: ${{ inputs.upload && 'testflight' || format('test-{0}', github.ref) }}
 
 jobs:
   ios:
