@@ -32,10 +32,41 @@
           "microphonePermission": "Lets you ask questions out loud.",
           "speechRecognitionPermission": "Turns what you say into a question for your PC model."
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Keeps your chats private when you turn on the Face ID lock."
+        }
+      ],
+      "expo-app-intents",
+      "./plugins/share-name",
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1,
+              "supportsImageWithMaxCount": 1,
+              "supportsFileWithMaxCount": 5
+            }
+          }
+        }
       ]
     ],
     "platforms": [
       "ios"
-    ]
+    ],
+    "experiments": {
+      "inlineModules": {
+        "watchedDirectories": [
+          "app-intents",
+          "native"
+        ]
+      }
+    },
+    "scheme": "homebrain"
   }
 }

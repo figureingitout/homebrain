@@ -1,14 +1,22 @@
-import { memo } from 'react';
+import { createContext, memo, useContext } from 'react';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { parseBlocks, parseInline } from './markdown';
+import { citationPieces, siteName } from './search';
 import { IconButton, T } from './ui';
 import { useTheme } from './theme';
 
+const Sources = createContext(null);
+
 function Inline({ text }) {
   const t = useTheme();
+  const sources = useContext(Sources);
   return parseInline(text).map((p, i) => {
-    if (p.type === 'plain') return p.text;
+    if (p.type === 'plain') {
+      return citationPieces(p.text, sources).map((c, j) => (c.url
+        ? <T key={i + '-' + j} accessibilityRole="link" accessibilityLabel={'Source ' + c.n + ', ' + siteName(c.url)} onPress={() => Linking.openURL(c.url).catch(() => {})} style={{ fontSize: 14, fontWeight: '700', color: t.good }}>{' ' + c.n + ' '}</T>
+        : c));
+    }
     if (p.type === 'bold') return <T key={i} style={{ fontWeight: '700' }}><Inline text={p.text} /></T>;
     if (p.type === 'italic') return <T key={i} style={{ fontStyle: 'italic' }}>{p.text}</T>;
     if (p.type === 'code') return <T key={i} style={{ fontFamily: 'Menlo', fontSize: 15, backgroundColor: t.raise }}>{p.text}</T>;
@@ -17,10 +25,10 @@ function Inline({ text }) {
 }
 
 // Shows an answer with its formatting.
-export const Formatted = memo(function Formatted({ text }) {
+export const Formatted = memo(function Formatted({ text, sources }) {
   const t = useTheme();
   return (
-    <View style={{ gap: 12 }}>
+    <Sources.Provider value={sources}><View style={{ gap: 12 }}>
       {parseBlocks(text).map((b, i) => {
         if (b.type === 'rule') return <View key={i} style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.line }} />;
         if (b.type === 'heading') return <T key={i} selectable accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700', marginTop: 4 }}><Inline text={b.text} /></T>;
@@ -62,6 +70,6 @@ export const Formatted = memo(function Formatted({ text }) {
         }
         return <T key={i} selectable><Inline text={b.text} /></T>;
       })}
-    </View>
+    </View></Sources.Provider>
   );
 });
