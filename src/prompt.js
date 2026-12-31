@@ -18,11 +18,11 @@ export function buildPrompt({ rules = '', assistant, project, messages }) {
   ].filter(Boolean).join('\n\n');
   const out = system ? [{ role: 'system', content: system }] : [];
   for (const m of kept) {
-    const images = m.images || (m.image ? [m.image] : []);
+    const attached = label(m);
     out.push({
       role: m.role,
-      content: [label(m), m.content].filter(Boolean).join('\n'),
-      ...(images.length ? { images } : {}),
+      content: attached ? attached + '\n' + (m.content || 'Tell me what this is, in a few lines.') : m.content,
+      ...(m.image ? { images: [m.image] } : {}),
     });
   }
   return { messages: out, options: files.length ? { num_ctx: NUM_CTX } : undefined, partial: context.partial };

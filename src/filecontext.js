@@ -7,7 +7,8 @@ const CHUNK = 1200;
 
 // Rough on purpose. Languages written without spaces use about one token per character.
 export function countTokens(text) {
-  const wide = (text.match(/[^\x00-\x7f]/g) || []).length;
+  let wide = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) wide++;
   return Math.ceil((text.length - wide) / 3.5 + wide);
 }
 
@@ -38,11 +39,11 @@ export function scoreChunks(chunks, question) {
     for (const w of wordsOf(c)) { const k = stem(w); n.set(k, (n.get(k) || 0) + 1); }
     return n;
   });
-  return counts.map((n) => terms.reduce((sum, t) => {
+  // A word found in few places says more than one found everywhere.
+  const weight = terms.map((t) => Math.log(1 + chunks.length / (counts.filter((n) => n.has(t)).length || 1)));
+  return counts.map((n) => terms.reduce((sum, t, i) => {
     const here = n.get(t) || 0;
-    if (!here) return sum;
-    const inHowMany = counts.reduce((k, m) => k + (m.has(t) ? 1 : 0), 0);
-    return sum + (here / (here + 1.2)) * Math.log(1 + chunks.length / inHowMany);
+    return sum + (here / (here + 1.2)) * weight[i];
   }, 0));
 }
 

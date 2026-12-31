@@ -5,20 +5,62 @@ export function cleanAddress(a) {
   return s;
 }
 
-export async function listModels(address, fetchFn) {
-  const res = await fetchFn(cleanAddress(address) + '/api/tags');
+async function getJson(fetchFn, url, options) {
+  const res = await fetchFn(url, options);
   if (!res.ok) throw new Error('Server answered ' + res.status);
-  const data = await res.json();
-  // Skip cloud models: they do not run on your PC.
-  return (data.models || [])
-    .filter((m) => !m.remote_host && !/cloud$/i.test(m.name))
-    .map((m) => m.name);
+  return res.json();
+}
+
+// Finds the chat models on the PC. Each one is { id, vision, thinking, ready }.
+// ready means it is already in memory, so it answers without a wait.
+export async function listModels(address, fetchFn, timeoutMs = 8000) {
+  const base = cleanAddress(address);
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), timeoutMs);
+  const signal = stop.signal;
+  try {
+    const tags = await getJson(fetchFn, base + '/api/tags', { signal });
+    // Skip cloud models: they do not run on your PC.
+    const ids = (tags.models || []).filter((m) => !m.remote_host && !/cloud$/i.test(m.name)).map((m) => m.name);
+    // The details are extras. An older Ollama without them still works.
+    const running = await getJson(fetchFn, base + '/api/ps', { signal }).catch(() => ({}));
+    const loaded = new Set((running.models || []).map((m) => m.name));
+    const models = await Promise.all(ids.map(async (id) => {
+      const show = await getJson(fetchFn, base + '/api/show', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: id }), signal,
+      }).catch(() => ({}));
+      const can = show.capabilities;
+      return {
+        id, ready: loaded.has(id),
+        chat: !can || can.includes('completion'),
+        // null means unknown, so the app lets you try.
+        vision: can ? can.includes('vision') : null,
+        thinking: !!can && can.includes('thinking'),
+      };
+    }));
+    return models.filter((m) => m.chat);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// "hf.co/someone/gemma3:latest" becomes "gemma3", unless you gave it a name of your own.
+export function modelName(id, names = {}) {
+  if (!id) return 'No model';
+  return names[id] || id.split('/').pop().replace(/:latest$/, '').replace(':', ' ');
+}
+
+// Some models put their thinking inside the answer, between <think> tags.
+export function splitThinking(raw) {
+  const m = raw.match(/^\s*<think>([\s\S]*?)(?:<\/think>([\s\S]*))?$/);
+  if (!m) return { thinking: '', content: raw };
+  return { thinking: m[1].trim(), content: (m[2] || '').trimStart() };
 }
 
 export function toApiMessages(rules, messages) {
   const out = rules.trim() ? [{ role: 'system', content: rules.trim() }] : [];
   for (const m of messages) {
-    if (m.error || (m.role === 'assistant' && !m.content)) continue;
+    if (m.role === 'assistant' && !m.content) continue;
     const item = { role: m.role, content: m.content };
     if (m.image) item.images = [m.image];
     out.push(item);
@@ -26,22 +68,30 @@ export function toApiMessages(rules, messages) {
   return out;
 }
 
-export async function streamChat({ address, model, messages, signal, onText, fetchFn }) {
+export async function streamChat({ address, model, messages, signal, onText, onThinking = () => {}, options, fetchFn }) {
   const res = await fetchFn(cleanAddress(address) + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: true }),
+    body: JSON.stringify({ model, messages, stream: true, options }),
     signal,
   });
-  if (!res.ok) throw new Error((await res.text()) || 'Server answered ' + res.status);
+  if (!res.ok) {
+    const body = await res.text();
+    let reason = body;
+    try { reason = JSON.parse(body).error || body; } catch {}
+    throw Object.assign(new Error(reason || 'Server answered ' + res.status), { fromOllama: true });
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let finished = false;
   const handle = (line) => {
     if (!line.trim()) return;
     const part = JSON.parse(line);
-    if (part.error) throw new Error(part.error);
+    if (part.error) throw Object.assign(new Error(part.error), { fromOllama: true });
+    if (part.message && part.message.thinking) onThinking(part.message.thinking);
     if (part.message && part.message.content) onText(part.message.content);
+    if (part.done) finished = true;
   };
   for (;;) {
     const { value, done } = await reader.read();
@@ -52,4 +102,5 @@ export async function streamChat({ address, model, messages, signal, onText, fet
     lines.forEach(handle);
   }
   handle(buffer + decoder.decode());
+  if (!finished) throw new Error('The connection dropped before the answer was finished.');
 }

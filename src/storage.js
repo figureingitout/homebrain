@@ -5,7 +5,7 @@ If you are unsure of something, say so instead of guessing.
 Never share my personal information or suggest putting it online without warning me.
 Never delete or change anything, or give delete commands, without asking me first.`;
 
-export const DEFAULT_SETTINGS = { address: '', model: '', rules: DEFAULT_RULES };
+export const DEFAULT_SETTINGS = { address: '', model: '', rules: DEFAULT_RULES, look: 'auto', names: {}, you: '' };
 
 export async function loadSettings() {
   const raw = await AsyncStorage.getItem('settings');

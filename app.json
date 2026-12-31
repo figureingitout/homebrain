@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.justin.homebrain",
@@ -23,7 +23,14 @@
         {
           "photosPermission": "Lets you send photos to your PC model.",
           "cameraPermission": "Lets you take a photo for your PC model.",
-          "microphonePermission": false
+          "microphonePermission": "Lets you ask questions out loud."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Lets you ask questions out loud.",
+          "speechRecognitionPermission": "Turns what you say into a question for your PC model."
         }
       ],
       [
@@ -42,7 +49,7 @@
             "activationRule": {
               "supportsText": true,
               "supportsWebUrlWithMaxCount": 1,
-              "supportsImageWithMaxCount": 4,
+              "supportsImageWithMaxCount": 1,
               "supportsFileWithMaxCount": 5
             }
           }
