@@ -29,6 +29,7 @@ Double-click `helper/Set up HomeBrain helper.cmd`, then type the code it shows i
 - It listens only on the PC's Tailscale address, and answers only the one phone that was paired.
 - Lookups run at once. Anything that changes the PC is described on the phone and waits for a tap. A request runs out after five minutes and works once.
 - It works only in Desktop, Documents, Downloads, Pictures, Music and Videos. It never opens programs or scripts from disk, never replaces a file, and deletes only to the Recycle Bin.
+- Files go both ways: the model can offer a file, and the phone fetches it when you tap Save. What you send from the phone lands in `Downloads\From my phone`.
 - Text from web pages, shared items or files is never part of a turn that can act on the PC.
 - Turn PC control off from the app, or from the Start menu. When it's off at the PC, only the PC can turn it back on.
 - Everything it did is in `%LOCALAPPDATA%\HomeBrain\data\log.jsonl`.

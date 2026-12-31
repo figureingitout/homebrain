@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runWindows } from '../windows.js';
+import { addTransfer } from '../transfer.js';
 import { makeFiles, OPENABLE, KINDS } from '../files.js';
 
 const ACTION_MINUTES = 5;
@@ -32,7 +33,7 @@ function matchApp(apps, wanted) {
   return say('No installed app is called "' + wanted + '".');
 }
 
-export function makeTools({ files, run }) {
+export function makeTools({ files, run, offer }) {
   const unchanged = async (before) => {
     const now = await files.existing(before.full).catch(() => null);
     if (!now || now.full !== before.full || now.dir !== before.dir || (!now.dir && (now.size !== before.size || now.mtimeMs !== before.mtimeMs))) {
@@ -59,6 +60,15 @@ export function makeTools({ files, run }) {
     list_open_apps: {
       description: 'List the apps that have a window open on the PC.',
       params: {}, lookup: async () => ({ apps: list(await run('openApps')).map(({ name, title }) => ({ name, title })) }),
+    },
+    send_to_phone: {
+      description: 'Offer a file on the PC to the user\'s phone, when they want the file itself. Needs the full path from find_files.',
+      params: { path: text('Full path') }, required: ['path'],
+      lookup: async (a) => {
+        const f = await files.existing(a.path);
+        if (f.dir) say('That is a folder. Only single files can be sent.');
+        return { file: offer(f), note: 'The phone now shows a Save button for this file.' };
+      },
     },
     open_app: {
       description: 'Open an installed app on the PC.',
@@ -212,9 +222,12 @@ export function register({ route, dataDir, log }, { run = runWindows, folders, n
   // No log, no action.
   const record = (entry) => { if (!log(entry)) fail(409, 'The PC could not write its log, so nothing was done.'); };
 
-  let tools;
+  let tools; let files; let found;
+  const getFolders = async () => (found ||= folders || await run('folders'));
+  const getFiles = async () => (files ||= makeFiles(await getFolders()));
+  const offer = addTransfer({ route, log, needOn, getFiles, downloads: async () => (await getFolders()).Downloads, now });
   const getTools = async () => {
-    if (!tools) tools = makeTools({ files: makeFiles(folders || await run('folders')), run });
+    if (!tools) tools = makeTools({ files: await getFiles(), run, offer });
     return tools;
   };
   const reason = (e) => {

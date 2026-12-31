@@ -1,9 +1,31 @@
+import { useState } from 'react';
 import { View } from 'react-native';
+import { saveFromPc } from './transfer';
 import { Icon, Pill, T } from './ui';
 import { useTheme } from './theme';
 
 const LOOKED = { find_files: 'Looked for files', list_folder: 'Looked in a folder', pc_status: 'Checked your PC', list_open_apps: 'Checked which apps are open' };
 const SAYS = { running: 'Doing it…', declined: "You said no. Nothing was done.", waiting: 'Not approved. Nothing was done.' };
+
+const size = (n) => (n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
+
+function FromPc({ file }) {
+  const t = useTheme();
+  const [state, setState] = useState('');
+  async function save() {
+    if (state === 'busy') return;
+    setState('busy');
+    try { await saveFromPc(file); setState(''); } catch (e) { setState(/\b410\b/.test(e.message) ? 'This offer ran out. Ask for the file again.' : "It didn't come through. " + e.message); }
+  }
+  return (
+    <View style={{ gap: 10, backgroundColor: t.surf, borderRadius: 16, padding: 16 }}>
+      <T bold>{file.name}</T>
+      <T mut style={{ fontSize: 15 }}>{size(file.size) + ', from your PC'}</T>
+      <Pill main title={state === 'busy' ? 'Getting it…' : 'Save or share'} onPress={save} />
+      {!!state && state !== 'busy' && <T style={{ fontSize: 15, lineHeight: 21, color: t.bad }}>{state}</T>}
+    </View>
+  );
+}
 
 // What the PC did or wants to do. These lines come from the PC helper, never from the model.
 export function PcSteps({ steps, live, onDecide }) {
@@ -11,6 +33,7 @@ export function PcSteps({ steps, live, onDecide }) {
   return (
     <View style={{ gap: 8 }}>
       {steps.map((s, i) => {
+        if (s.file) return <FromPc key={i} file={s.file} />;
         if (s.kind === 'lookup') {
           return (
             <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 28 }}>

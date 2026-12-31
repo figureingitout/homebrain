@@ -21,6 +21,12 @@ export function createHelperClient({ getAddress, store, fetchFn }) {
     if (!token) throw Object.assign(new Error('Connect HomeBrain to your PC in Settings first.'), { notPaired: true });
     return reach(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers, Authorization: 'Bearer ' + token } });
   }
+  // For uploads and downloads that iOS does itself.
+  async function helperRequest(path) {
+    const token = await store.get();
+    if (!token) throw Object.assign(new Error('Connect HomeBrain to your PC in Settings first.'), { notPaired: true });
+    return { url: helperAddress(await getAddress()) + path, headers: { Authorization: 'Bearer ' + token } };
+  }
   // Same, but gives back the parsed answer or throws the PC's own message.
   async function helperJson(path, body, options = {}) {
     const res = await helperFetch(path, body === undefined ? options : { method: 'POST', body: JSON.stringify(body), ...options });
@@ -45,5 +51,5 @@ export function createHelperClient({ getAddress, store, fetchFn }) {
     try { return (await helperFetch('/status')).ok ? 'ready' : 'refused'; }
     catch (e) { return e.notPaired ? 'none' : 'unreachable'; }
   }
-  return { helperFetch, helperJson, pair, unpair, helperStatus };
+  return { helperFetch, helperJson, helperRequest, pair, unpair, helperStatus };
 }

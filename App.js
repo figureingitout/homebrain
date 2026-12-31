@@ -22,6 +22,7 @@ import { Message } from './src/Message';
 import { searchOn, stripCitations, withoutOldCitations } from './src/search';
 import { PcControl } from './src/PcControl';
 import { pcTurn } from './src/pcTurn';
+import { SendToPc } from './src/SendToPc';
 import { Settings } from './src/Settings';
 import { Voice } from './src/Voice';
 import { chatTime, newId } from './src/chats';
@@ -597,6 +598,7 @@ function Main({ settings, setSettings, t, locked }) {
           { name: 'Choose from library', note: 'One photo', go: () => pickPhoto(false) },
           { name: 'Choose files', note: 'PDF, Word, Excel, PowerPoint or text', go: addFiles },
           { name: 'Do it on my PC', note: 'Find files, open apps, music, power. You approve every change.', tag: pcMode ? 'On' : '', go: togglePc },
+          { name: 'Send to my PC', note: 'Photos, videos or files', go: () => setPanel('send') },
           { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { keepAbout({ ...aboutRef.current, search: !searching }); close(); } },
         ]} />
       )}
@@ -629,6 +631,7 @@ function Main({ settings, setSettings, t, locked }) {
           <View style={{ paddingTop: 12 }}><Pill main title={pc === 'checking' ? 'Checking…' : 'Try again'} onPress={connect} /></View>
         </Sheet>
       ))}
+      {panel === 'send' && <SendToPc onClose={close} onNotReady={() => setPanel('control')} />}
       {panel === 'control' && <PcControl onClose={close} />}
       {panel === 'assistants' && (
         <Sheet title="Assistants" note={assistants?.length ? 'Tap one to start a chat with it. Hold it to make changes.' : 'An assistant remembers how you want something done. Start with one of these, or make your own.'} onClose={close} rows={[

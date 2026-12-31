@@ -7,7 +7,7 @@ import { loadSettings } from './storage';
 const KEY = 'homebrain.helper';
 const options = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
-export const { helperFetch, helperJson, pair, unpair, helperStatus } = createHelperClient({
+export const { helperFetch, helperJson, helperRequest, pair, unpair, helperStatus } = createHelperClient({
   getAddress: async () => (await loadSettings()).address,
   fetchFn: streamingFetch,
   store: {

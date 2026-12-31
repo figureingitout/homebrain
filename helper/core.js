@@ -89,7 +89,7 @@ export function createHelper({ dataDir, features = [], ollama = 'http://127.0.0.
     const key = method + ' ' + p;
     if (routes.some((r) => r.key === key)) throw new Error('Route added twice: ' + key);
     routes.push({
-      key, method, parts: p.split('/'), handler, open,
+      key, method, parts: p.split('/'), handler, open, raw: !!opts.raw, // raw: the handler reads the request itself
       // Backed-up chats hold photos, so they need far more room than anything else.
       maxBytes: opts.maxBytes || (p.startsWith('/backup') ? 200 * 1024 * 1024 : 256 * 1024),
     });
@@ -151,7 +151,7 @@ export function createHelper({ dataDir, features = [], ollama = 'http://127.0.0.
       const { r, params } = match(req.method, url.pathname);
       if (!r?.open && !signedIn(req, ip)) throw new HttpError(401, 'This phone is not connected to the helper.');
       if (!r) throw new HttpError(404, 'Not found.');
-      const body = req.method === 'GET' ? {} : await readBody(req, r.maxBytes);
+      const body = req.method === 'GET' || r.raw ? {} : await readBody(req, r.maxBytes);
       if (!body || typeof body !== 'object') throw new HttpError(400, 'Not valid JSON.');
       const out = await r.handler({ params, body, query: url.searchParams, req, res, ip });
       if (out !== undefined) send(200, out);
