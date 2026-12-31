@@ -20,6 +20,10 @@ const PATHS = {
   search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM15.500 15.500 20 20',
   sliders: 'M4 8h9M18 8h2M4 16h2M11 16h9M15.500 5.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM8.500 13.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5Z',
   close: 'M6 6l12 12M18 6 6 18',
+  file: 'M6 3.500h8l4 4v13H6ZM14 3.500v4h4M9 12h6M9 16h6',
+  folder: 'M3 6h6l2 2.500h10V19H3Z',
+  person: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4.500 20c.8-3.600 3.800-5.500 7.500-5.500s6.700 1.900 7.500 5.500',
+  lock: 'M6 11h12v9H6ZM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
   check: 'M5 12.500l4.500 4.500L19 7.500',
 };
 
@@ -97,7 +101,7 @@ export function Sheet({ title, note, rows, onClose, children }) {
         <T head style={{ fontSize: 24, lineHeight: 30 }} accessibilityRole="header">{title}</T>
         {!!note && <T mut style={{ fontSize: 15, lineHeight: 21, marginTop: 4 }}>{note}</T>}
         <Animated.ScrollView style={{ flexGrow: 0, marginTop: 8 }} bounces={false}>
-          {rows.map((r) => <SheetRow key={r.name} {...r} />)}
+          {rows.map(({ key, ...r }) => <SheetRow key={key || r.name} {...r} />)}
           {children}
         </Animated.ScrollView>
       </View>

@@ -6,6 +6,9 @@ An iPhone app for chatting with your own [Ollama](https://ollama.com) models, ru
 - Takes questions by voice and reads answers aloud.
 - Shows whether the PC is reachable: the house on the start screen has its lights on when it answers.
 - Reaches the PC over [Tailscale](https://tailscale.com), so Ollama is never open to the public internet.
+- Reads PDFs, Word, Excel, PowerPoint and text files on the phone. Long ones are narrowed to the parts that fit the question (`src/filecontext.js`).
+- Takes pages, photos, text and files from other apps' share sheets, and questions from Siri, Shortcuts and the Action button (`app-intents/`).
+- Saved assistants, projects, and an optional Face ID lock.
 
 In the app, open Settings and enter the PC's Tailscale address, such as `http://100.x.y.z:11434`.
 

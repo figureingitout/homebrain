@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { Image, Pressable, View } from 'react-native';
+import { FileChip } from './FileChip';
 import { Formatted } from './Formatted';
 import { PcSteps } from './PcSteps';
 import { modelName, splitThinking } from './ollama';
@@ -31,6 +32,7 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
       <Pressable onLongPress={() => onHold(m)} accessibilityHint="Hold to copy or edit"
         style={{ alignSelf: 'flex-end', maxWidth: '84%', backgroundColor: t.bubble, borderRadius: 20, borderBottomRightRadius: 6, paddingVertical: 11, paddingHorizontal: 16, gap: 8 }}>
         {!!m.image && <Image accessibilityLabel="Your photo" source={{ uri: 'data:image/jpeg;base64,' + m.image }} style={{ width: 220, height: 220, borderRadius: 12 }} />}
+        {m.files?.map((f) => <FileChip key={f.id} file={f} />)}
         {!!m.content && <T>{m.content}</T>}
       </Pressable>
     );
@@ -49,6 +51,7 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
       {!!split.content && <Formatted text={split.content} sources={m.sources} />}
       {!live && !!m.sources?.length && <SourceRow sources={m.sources} />}
       {!live && !!m.searchError && <T mut style={{ fontSize: 15, lineHeight: 21 }}>{m.searchError}</T>}
+      {!live && !!split.content && !!m.partial?.length && <T mut style={{ fontSize: 14, lineHeight: 20 }}>{m.partial.join(', ')} {m.partial.length === 1 ? 'is' : 'are'} too long to read at once, so this used the parts closest to your question.</T>}
       {!!problem && (
         <View style={{ gap: 12, backgroundColor: t.surf, borderRadius: 16, padding: 16, alignItems: 'flex-start' }}>
           <T>{problem}</T>
