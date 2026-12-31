@@ -1,10 +1,10 @@
-// Keeps a copy of the phone's chats, memories and saved assistants on the PC.
+// Keeps a copy of the phone's chats, memories, assistants and projects on the PC.
 // The helper's core checks who is asking before any of these handlers run.
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const DOCS = ['memories', 'assistants']; // Whole lists that are saved as one file each.
+const DOCS = ['memories', 'assistants', 'projects']; // Whole lists that are saved as one file each.
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 // Written beside the old file, then swapped in, so a power cut can't leave half a chat.

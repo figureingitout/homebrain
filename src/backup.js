@@ -1,10 +1,11 @@
-// Copies chats, memories and saved assistants to the PC, and brings them back on a new phone.
+// Copies chats, memories, assistants and projects to the PC, and brings them back on a new phone.
 // Changes wait in a list on the phone until the PC can be reached. No React in here.
 import { mergeMemories } from './memory.js';
 
 const PENDING = 'backup:pending';
 const LAST = 'backup:last';
-const DOCS = ['memories', 'assistants'];
+const LISTS = ['assistants', 'projects']; // Items in these are matched by id.
+const DOCS = ['memories', ...LISTS];
 
 // `store` is AsyncStorage. `chats` is { loadIndex, saveIndex, loadChat, saveChat } from storage.js.
 // `helperFetch(path, options)` answers like fetch, and adds the PC's address and the phone's sign-in.
@@ -56,7 +57,7 @@ export function createBackup({ store, chats, helperFetch }) {
   return {
     chatSaved: (id) => mark(id, 'save'),
     chatDeleted: (id) => mark(id, 'delete'),
-    listChanged: (name) => mark(name, 'doc'), // 'memories' or 'assistants'
+    listChanged: (name) => mark(name, 'doc'), // one of DOCS
     lastBackup: async () => Number(await store.getItem(LAST)) || 0,
     waiting: async () => Object.keys(await readPending()).length,
 
@@ -87,9 +88,12 @@ export function createBackup({ store, chats, helperFetch }) {
       // Read the list again: a chat may have been started while the others were coming in.
       if (added.length) await chats.saveIndex([...await chats.loadIndex(), ...added]);
       await mergeMemories(store, await call('/backup/docs/memories'));
-      const here = await readList('assistants');
-      const extra = (await call('/backup/docs/assistants')).filter((a) => !here.some((b) => b.id === a.id));
-      if (extra.length) await store.setItem('assistants', JSON.stringify([...here, ...extra]));
+      for (const name of LISTS) {
+        const saved = await call('/backup/docs/' + name);
+        const here = await readList(name);
+        const extra = saved.filter((a) => !here.some((b) => b.id === a.id));
+        if (extra.length) await store.setItem(name, JSON.stringify([...here, ...extra]));
+      }
       return added.length;
     },
   };
