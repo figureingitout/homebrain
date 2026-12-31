@@ -54,6 +54,12 @@
             }
           }
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "mode": "production"
+        }
       ]
     ],
     "platforms": [

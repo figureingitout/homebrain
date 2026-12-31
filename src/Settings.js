@@ -23,7 +23,7 @@ export function Group({ title, note, children }) {
   );
 }
 
-export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch, onBackup, onControl }) {
+export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onLock, onClose, facts, onMemory, onSearch, onBackup, onNotify, onBriefing, onControl }) {
   const t = useTheme();
   const inset = useSafeAreaInsets();
   const card = { backgroundColor: t.surf, borderRadius: 20, paddingHorizontal: 16 };
@@ -42,6 +42,8 @@ export function Settings({ settings, update, pc, model, onPc, onModels, onConnec
           <Row name="Web search" value={settings.search ? 'On in new chats' : 'Off in new chats'} onPress={onSearch} />
           <Row name="Memory" value={!settings.memory ? 'Off' : facts === 1 ? '1 fact' : facts + ' facts'} onPress={onMemory} />
           <Row name="Chat backup" value={settings.backup ? 'On' : 'Off'} onPress={onBackup} />
+          <Row name="Daily briefing" value="" onPress={onBriefing} />
+          <Row name="Notifications" value={settings.notify ? 'On' : 'Off'} onPress={onNotify} />
           <Row name="PC control" value="" onPress={onControl} />
         </View>
         <Group title="PC address" note="The Tailscale address of your PC, ending in :11434.">

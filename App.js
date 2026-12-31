@@ -12,12 +12,15 @@ import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { Composer } from './src/Composer';
 import { answer as getAnswer } from './src/answer';
+import { createBackground } from './src/background';
 import { createBackup } from './src/backup';
 import { BackupSheet } from './src/BackupSheet';
 import { Drawer } from './src/Drawer';
+import { bringBriefings, BriefingSheet } from './src/Briefing';
 import { MemorySheet, SearchSheet } from './src/Extras';
 import { House, HouseGlyph } from './src/House';
 import { AssistantEditor, ProjectScreen } from './src/Library';
+import { NotifySheet, registerPhone, useNotificationTap, watchChat } from './src/notifications';
 import { addMemory, loadMemories, removeMemory } from './src/memory';
 import { helperFetch, helperJson, helperStatus } from './src/helper';
 import { Message } from './src/Message';
@@ -41,6 +44,12 @@ import { Icon, IconButton, Pill, Sheet, SheetRow, T } from './src/ui';
 import { publishAssistants, useIncoming } from './src/useIncoming';
 
 const backup = createBackup({ store: AsyncStorage, chats: { loadIndex, saveIndex, loadChat, saveChat }, helperFetch });
+// Resolves once the app is in front.
+const waitForScreen = () => new Promise((resolve) => {
+  if (AppState.currentState === 'active') return resolve();
+  const sub = AppState.addEventListener('change', (s) => { if (s === 'active') { sub.remove(); resolve(); } });
+});
+const background = createBackground({ store: AsyncStorage, helperFetch, waitForScreen });
 const assistantStore = createCollection(AsyncStorage, 'assistants', backup.listChanged);
 const projectStore = createCollection(AsyncStorage, 'projects', backup.listChanged);
 
@@ -82,7 +91,7 @@ function Main({ settings, setSettings, t, locked }) {
   const [editor, setEditor] = useState(null); // { kind: 'assistant' | 'project', item, saved }
   const [editing, setEditing] = useState(null); // the message being rewritten
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'memory' | 'search' | 'backup' | 'control' | 'assistants' | 'projects' | { move: chat } | null
+  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'memory' | 'search' | 'backup' | 'notify' | 'briefing' | 'control' | 'assistants' | 'projects' | { move: chat } | null
   const [inSettings, setInSettings] = useState(false);
   const [pcMode, setPcMode] = useState(false); // this chat may act on the PC
   const [speaking, setSpeaking] = useState(null);
@@ -169,6 +178,7 @@ function Main({ settings, setSettings, t, locked }) {
       if (found.length && !found.some((m) => m.id === s.model)) update({ model: (found.find((m) => m.ready) || found[0]).id });
       setPc('on');
       sync();
+      catchUp();
       return found.length > 0;
     } catch {
       if (turn !== check.current) return checking.current;
@@ -233,7 +243,8 @@ function Main({ settings, setSettings, t, locked }) {
   }
 
   // Asks the model to write the next message after history.
-  async function answer(history, use, aloud) {
+  // resumed is an answer that is already being written on the PC, from background.waiting().
+  async function answer(history, use, aloud, resumed) {
     const id = chatRef.current;
     const chatAbout = aboutRef.current;
     const mine = { stop: new AbortController(), chat: id };
@@ -242,7 +253,7 @@ function Main({ settings, setSettings, t, locked }) {
     const started = Date.now();
     const known = modelsRef.current.find((m) => m.id === use);
     const onPc = !!history[history.length - 1].pc;
-    let reply = { id: newId(), role: 'assistant', content: '', model: use, pc: onPc || undefined, loading: known ? !known.ready : false };
+    let reply = { ...resumed?.reply, id: resumed?.id || newId(), role: 'assistant', content: '', model: use, pc: onPc || undefined, loading: known ? !known.ready : false };
     const show = () => { if (chatRef.current === id) setMessages([...history, reply]); };
     follow.current = true;
     setAway(false);
@@ -266,23 +277,28 @@ function Main({ settings, setSettings, t, locked }) {
         soon();
       },
     };
+    let throughPc = false; // The PC finishes this one even if the app is closed.
+    const keepFound = (found) => {
+      if (found.sources.length) reply = { ...reply, sources: found.sources };
+      if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
+      if (found.searchError) reply = { ...reply, searchError: found.searchError };
+    };
     const plain = async () => {
+      const listen = {
+        ...hear, signal: mine.stop.signal, left: () => mine.left,
+        onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
+      };
+      if (resumed) { throughPc = true; return keepFound(await background.follow(reply.id, listen)); }
+      for (const w of await background.waiting()) if (w.chatId === id) await background.finish(w.id); // This one replaces it.
       const inProject = projectOf(chatAbout);
       const search = searchOn({ here: chatAbout.search, always: settingsRef.current.search, hasFiles: !!inProject?.files.length || history.some((m) => m.files?.length || m.pc) });
       // What the PC showed in this chat stays out of a turn that can search the web.
       const visible = search ? history.filter((m) => !m.pc) : history;
       const prompt = buildPrompt({ rules: settingsRef.current.rules, assistant: assistantOf(chatAbout), project: inProject, messages: withoutOldCitations(visible) });
       if (prompt.partial.length) reply = { ...reply, partial: prompt.partial };
-      const found = await getAnswer({
-        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch, capabilities: known?.can,
-        messages: prompt.messages, options: prompt.options,
-        search, memory: settingsRef.current.memory, memories,
-        onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
-        ...hear,
-      });
-      if (found.sources.length) reply = { ...reply, sources: found.sources };
-      if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
-      if (found.searchError) reply = { ...reply, searchError: found.searchError };
+      const request = { model: use, capabilities: known?.can, messages: prompt.messages, options: prompt.options, search, memory: settingsRef.current.memory, memories };
+      throughPc = await background.start({ id: reply.id, chatId: id, request, reply: { model: use, partial: reply.partial } });
+      keepFound(throughPc ? await background.follow(reply.id, listen) : await getAnswer({ ...request, address: settingsRef.current.address, fetchFn: streamingFetch, ...listen }));
     };
     try {
       await saveChat(id, history);
@@ -301,6 +317,8 @@ function Main({ settings, setSettings, t, locked }) {
       else await plain();
       if (!splitThinking(reply.content).content && !reply.steps?.length) reply = { ...reply, problem: 'No answer came back.' };
     } catch (e) {
+      // You went to another chat. The PC keeps writing, and the answer is picked up when this chat is opened again.
+      if (mine.left && throughPc) { clearTimeout(timer); return; }
       const stopped = mine.stop.signal.aborted;
       if (!stopped || !reply.content) {
         reply = { ...reply, problem: stopped ? 'You stopped this answer.' : e.status || e.notPaired || e.helperDown ? e.message : e.fromOllama ? 'Ollama had a problem: ' + e.message : reply.content ? 'The connection dropped before the answer was finished.' : "Your PC didn't answer." };
@@ -314,6 +332,7 @@ function Main({ settings, setSettings, t, locked }) {
     show();
     // Skip saving if the chat was deleted while the answer was being written.
     if (chatsRef.current.some((c) => c.id === id)) { await saveChat(id, [...history, reply]); kept(id); }
+    if (throughPc && !reply.problem) background.finish(reply.id);
     if (run.current === mine) { run.current = null; setBusy(false); }
     if (!reply.problem) {
       setModels((all) => all.map((m) => (m.id === use ? { ...m, ready: true } : m)));
@@ -329,6 +348,47 @@ function Main({ settings, setSettings, t, locked }) {
     if (use !== modelOf(aboutRef.current)) pickModel(use);
     answer(messages.slice(0, last + 1), use);
   }
+
+  // Goes back to an answer the PC kept writing while the app was closed or in another chat.
+  async function resume(wanted) {
+    const saved = await loadIndex();
+    for (const w of await background.waiting()) {
+      const entry = saved.find((c) => c.id === w.chatId);
+      const atHome = !saved.some((c) => c.id === chatRef.current);
+      if (run.current || (wanted && w.chatId !== wanted)) continue;
+      if (!entry) { await background.finish(w.id); continue; }
+      const open = chatRef.current === w.chatId;
+      if (!open && !atHome) continue; // It waits until that chat is opened.
+      const history = (await loadChat(w.chatId)).filter((m) => m.id !== w.id);
+      if (history[history.length - 1]?.role !== 'user') { await background.finish(w.id); continue; }
+      if (run.current || chatRef.current !== (open ? w.chatId : chatRef.current)) continue;
+      if (!open) goTo(w.chatId, history, entry);
+      answer(history, w.reply.model, false, w);
+    }
+  }
+
+  // Runs each time the PC answers: unfinished answers, new briefings, and where to send notifications.
+  async function catchUp() {
+    try {
+      if (!(await background.reachable())) return;
+      const added = await bringBriefings({ store: AsyncStorage, saveChat });
+      if (added.length) {
+        const now = await loadIndex();
+        await keepChats([...added.filter((c) => !now.some((x) => x.id === c.id)), ...now]);
+        for (const c of added) await backup.chatSaved(c.id);
+        sync();
+      }
+      if (settingsRef.current.notify) registerPhone().catch(() => {});
+      await resume();
+    } catch (e) { console.warn('Could not catch up with the PC', e); }
+  }
+  useNotificationTap(async ({ chatId: to, briefing }) => {
+    if (briefing) await catchUp();
+    const saved = await loadIndex();
+    if (!chatsRef.current.length) { chatsRef.current = saved; setChats(saved); } // The app may have just been started by the tap.
+    const c = saved.find((x) => x.id === (to || briefing));
+    if (c) openChat(c.id);
+  });
 
   function stop() {
     run.current?.stop.abort();
@@ -385,8 +445,10 @@ function Main({ settings, setSettings, t, locked }) {
   // ---- Chats ----
 
   function goTo(id, next, { assistantId, projectId, model, search } = {}) {
+    if (run.current) run.current.left = true;
     stop(); hush();
     chatRef.current = id;
+    watchChat(id);
     keepAbout(JSON.parse(JSON.stringify({ assistantId, projectId, model, search }))); // drops the empty ones
     setChatId(id); setMessages(next); setEditing(null); setPanel(null); setInSettings(false); setPcMode(!!next[next.length - 1]?.pc);
     follow.current = true; setAway(false);
@@ -395,6 +457,7 @@ function Main({ settings, setSettings, t, locked }) {
   async function openChat(id) {
     if (id === chatRef.current) return setPanel(null);
     const saved = await loadChat(id);
+    setTimeout(() => resume(id).catch(() => {}), 0);
     goTo(id, saved, chatsRef.current.find((c) => c.id === id));
   }
 
@@ -417,6 +480,7 @@ function Main({ settings, setSettings, t, locked }) {
         keepChats(chatsRef.current.filter((x) => x.id !== c.id));
         if (c.id === chatRef.current) startNew();
         await removeChat(c.id);
+        for (const w of await background.waiting()) if (w.chatId === c.id) await background.finish(w.id);
         await backup.chatDeleted(c.id);
         sync();
       } },
@@ -603,7 +667,7 @@ function Main({ settings, setSettings, t, locked }) {
       {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onAssistants={() => setPanel('assistants')} onProjects={() => (projects?.length ? setPanel('projects') : openProject())} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
       {inSettings && (
         <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
-          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')} onLock={switchLock} onControl={() => openPanel('control')}
+          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onBackup={() => openPanel('backup')} onNotify={() => openPanel('notify')} onBriefing={() => openPanel('briefing')} onLock={switchLock} onControl={() => openPanel('control')}
           onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
       )}
       {panel === 'models' && (
@@ -623,6 +687,8 @@ function Main({ settings, setSettings, t, locked }) {
           { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { if (!searching) setPcMode(false); keepAbout({ ...aboutRef.current, search: !searching }); close(); } },
         ]} />
       )}
+      {panel === 'notify' && <NotifySheet on={settings.notify} onChange={(notify) => update({ notify })} onConnect={() => openPanel('control')} onClose={close} />}
+      {panel === 'briefing' && <BriefingSheet model={settings.model} modelName={nameOf(settings.model)} onConnect={() => openPanel('control')} onClose={close} />}
       {panel === 'backup' && (
         <BackupSheet backup={backup} on={settings.backup} onChange={(on) => { update({ backup: on }); sync(); }} onConnect={() => openPanel('control')} onClose={close}
           onRestored={async () => { const c = await loadIndex(); chatsRef.current = c; setChats(c); await reloadLists(); }} />
