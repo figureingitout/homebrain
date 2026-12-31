@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 import { Image, Pressable, View } from 'react-native';
 import { Formatted } from './Formatted';
+import { PcSteps } from './PcSteps';
 import { modelName, splitThinking } from './ollama';
 import { Icon, IconButton, Pill, T } from './ui';
 import { useTheme } from './theme';
@@ -22,7 +23,7 @@ function Thinking({ text, live, took }) {
   );
 }
 
-export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain }) {
+export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain, onDecide }) {
   const t = useTheme();
   if (m.role === 'user') {
     return (
@@ -41,7 +42,8 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
   return (
     <View style={{ gap: 8 }}>
       {!!thinking && <Thinking text={thinking} live={live && !split.content} took={m.took} />}
-      {live && !thinking && !split.content && <T mut accessibilityLiveRegion="polite">{m.loading ? 'Waking up ' + modelName(m.model, names) + '…' : 'Thinking…'}</T>}
+      {live && !thinking && !split.content && !m.steps?.some((s) => s.state === 'waiting' || s.state === 'running') && <T mut accessibilityLiveRegion="polite">{m.loading ? 'Waking up ' + modelName(m.model, names) + '…' : 'Thinking…'}</T>}
+      {!!m.steps?.length && <PcSteps steps={m.steps} live={live} onDecide={onDecide} />}
       {!!split.content && <Formatted text={split.content} />}
       {!!problem && (
         <View style={{ gap: 12, backgroundColor: t.surf, borderRadius: 16, padding: 16, alignItems: 'flex-start' }}>

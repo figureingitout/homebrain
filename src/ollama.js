@@ -36,6 +36,7 @@ export async function listModels(address, fetchFn, timeoutMs = 8000) {
         // null means unknown, so the app lets you try.
         vision: can ? can.includes('vision') : null,
         thinking: !!can && can.includes('thinking'),
+        tools: can ? can.includes('tools') : null,
       };
     }));
     return models.filter((m) => m.chat);

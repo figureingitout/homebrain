@@ -8,7 +8,7 @@ import { createHelper, startPairing, isTailscale } from '../helper/core.js';
 import * as control from '../helper/features/control.js';
 import * as backup from '../helper/features/backup.js';
 import { createHelperClient, helperAddress } from '../src/helperClient.js';
-import { pcHistory, pcTurn } from '../src/pcControl.js';
+import { pcHistory, pcTurn } from '../src/pcTurn.js';
 import { fakeOllama, toolCall } from './fakes.js';
 
 async function setup(t) {
@@ -232,4 +232,16 @@ test('text from the web, files or photos never reaches a PC turn', async (t) => 
   const o = fakeOllama({});
   await pcTurn({ address: 'pc', model: 'm', request: 'hi', history, helperJson: s.client.helperJson, fetchFn: o.fetchFn, askApproval: async () => true });
   assert.ok(!JSON.stringify(o.calls.chat).includes(evil));
+});
+
+test('the card carries the warning, and Stop counts as no', async (t) => {
+  const s = await setup(t);
+  const o = fakeOllama({ rounds: [[toolCall('power', { action: 'shut_down', minutes: 60 })]] });
+  const stop = new AbortController(); let seen;
+  await assert.rejects(pcTurn({
+    address: 'pc', model: 'm', request: 'hi', helperJson: s.client.helperJson, fetchFn: o.fetchFn, signal: stop.signal,
+    onStep: (x) => { seen = x[0]; }, askApproval: () => { assert.match(seen.warning, /unsaved work/); stop.abort(); return new Promise(() => {}); },
+  }), /Stopped/);
+  assert.equal(seen.state, 'declined');
+  assert.deepEqual(changes(s.ran), []);
 });

@@ -23,7 +23,7 @@ export function Group({ title, note, children }) {
   );
 }
 
-export function Settings({ settings, update, pc, model, onPc, onModels, onConnect, onClose }) {
+export function Settings({ settings, update, pc, model, onPc, onModels, onControl, onConnect, onClose }) {
   const t = useTheme();
   const inset = useSafeAreaInsets();
   const card = { backgroundColor: t.surf, borderRadius: 20, paddingHorizontal: 16 };
@@ -39,6 +39,7 @@ export function Settings({ settings, update, pc, model, onPc, onModels, onConnec
         <View style={card}>
           <Row first name="Your PC" value={pc} onPress={onPc} />
           <Row name="Model" value={model} onPress={onModels} />
+          <Row name="PC control" value="" onPress={onControl} />
         </View>
         <Group title="PC address" note="The Tailscale address of your PC, ending in :11434.">
           <TextInput accessibilityLabel="PC address" style={field} {...keys} value={settings.address} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go"

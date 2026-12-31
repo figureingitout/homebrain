@@ -2,7 +2,7 @@
 // result below is made up. Run: node helper/check-models.js [model ...]
 import { chatRound, modelCan } from '../src/answer.js';
 import { listModels } from '../src/ollama.js';
-import { PC_RULES } from '../src/pcControl.js';
+import { PC_RULES } from '../src/pcTurn.js';
 import { describeTools, makeTools } from './features/control.js';
 
 const address = process.env.OLLAMA || 'http://127.0.0.1:11434';

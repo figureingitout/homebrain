@@ -21,7 +21,7 @@ The **Build HomeBrain** workflow (Actions tab) compiles the app and can send it 
 
 `helper/` is a small program for the Windows PC. It lets the app back up chats and do things on the PC, such as finding a file or opening an app. It needs [Node.js](https://nodejs.org) 22.7 or later and has no other dependencies.
 
-Double-click `helper/Set up HomeBrain helper.cmd`, then type the code it shows into the app.
+Double-click `helper/Set up HomeBrain helper.cmd`, then type the code it shows into the app (Settings > PC control). To use it, tap + in a chat and choose **Do it on my PC**.
 
 - It listens only on the PC's Tailscale address, and answers only the one phone that was paired.
 - Lookups run at once. Anything that changes the PC is described on the phone and waits for a tap. A request runs out after five minutes and works once.

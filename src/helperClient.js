@@ -8,13 +8,18 @@ export function helperAddress(ollamaAddress) {
 
 // getAddress: async () => the Ollama address from Settings. store: { get, set, remove } for the token.
 export function createHelperClient({ getAddress, store, fetchFn }) {
+  async function reach(path, options) {
+    const address = await getAddress();
+    if (!cleanAddress(address)) throw new Error("Add your PC's address in Settings first.");
+    try { return await fetchFn(helperAddress(address) + path, options); } catch (e) {
+      if (options.signal?.aborted) throw e;
+      throw Object.assign(new Error("The HomeBrain helper on your PC isn't answering."), { helperDown: true });
+    }
+  }
   async function helperFetch(path, options = {}) {
     const token = await store.get();
     if (!token) throw Object.assign(new Error('Connect HomeBrain to your PC in Settings first.'), { notPaired: true });
-    return fetchFn(helperAddress(await getAddress()) + path, {
-      ...options,
-      headers: { 'Content-Type': 'application/json', ...options.headers, Authorization: 'Bearer ' + token },
-    });
+    return reach(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers, Authorization: 'Bearer ' + token } });
   }
   // Same, but gives back the parsed answer or throws the PC's own message.
   async function helperJson(path, body, options = {}) {
@@ -24,7 +29,7 @@ export function createHelperClient({ getAddress, store, fetchFn }) {
     return data;
   }
   async function pair(code) {
-    const res = await fetchFn(helperAddress(await getAddress()) + '/pair', {
+    const res = await reach('/pair', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: String(code) }),
     });
     const data = await res.json().catch(() => ({}));
