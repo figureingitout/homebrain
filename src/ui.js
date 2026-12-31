@@ -109,7 +109,7 @@ export function Sheet({ title, note, rows, onClose, children }) {
   );
 }
 
-export function SheetRow({ name, note, tag, bad, go, hold }) {
+export function SheetRow({ name, note, tag, bad, quiet, go, hold }) {
   const t = useTheme();
   return (
     <Pressable accessibilityRole={go ? 'button' : undefined} disabled={!go} onPress={go} onLongPress={hold}
@@ -118,7 +118,7 @@ export function SheetRow({ name, note, tag, bad, go, hold }) {
         <T bold>{name}</T>
         {!!note && <T mut style={{ fontSize: 15, lineHeight: 20 }}>{note}</T>}
       </View>
-      {!!tag && <T bold style={{ fontSize: 15, color: bad ? t.bad : t.good }}>{tag}</T>}
+      {!!tag && <T bold style={{ fontSize: 15, color: bad ? t.bad : quiet ? t.mut : t.good }}>{tag}</T>}
     </Pressable>
   );
 }

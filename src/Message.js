@@ -3,6 +3,7 @@ import { Image, Pressable, View } from 'react-native';
 import { FileChip } from './FileChip';
 import { Formatted } from './Formatted';
 import { modelName, splitThinking } from './ollama';
+import { MemoryCard, SourceRow } from './Extras';
 import { Icon, IconButton, Pill, T } from './ui';
 import { useTheme } from './theme';
 
@@ -23,7 +24,7 @@ function Thinking({ text, live, took }) {
   );
 }
 
-export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain }) {
+export const Message = memo(function Message({ m, live, last, speaking, copied, names, onHold, onCopy, onSpeak, onRetry, onAgain, onRemember, busy }) {
   const t = useTheme();
   if (m.role === 'user') {
     return (
@@ -43,8 +44,11 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
   return (
     <View style={{ gap: 8 }}>
       {!!thinking && <Thinking text={thinking} live={live && !split.content} took={m.took} />}
-      {live && !thinking && !split.content && <T mut accessibilityLiveRegion="polite">{m.loading ? 'Waking up ' + modelName(m.model, names) + '…' : 'Thinking…'}</T>}
-      {!!split.content && <Formatted text={split.content} />}
+      {live && !thinking && !split.content && <T mut accessibilityLiveRegion="polite">{m.activity || (m.loading ? 'Waking up ' + modelName(m.model, names) + '…' : 'Thinking…')}</T>}
+      {live && !split.content && !!thinking && !!m.activity && <T mut accessibilityLiveRegion="polite">{m.activity}</T>}
+      {!!split.content && <Formatted text={split.content} sources={m.sources} />}
+      {!live && !!m.sources?.length && <SourceRow sources={m.sources} />}
+      {!live && !!m.searchError && <T mut style={{ fontSize: 15, lineHeight: 21 }}>{m.searchError}</T>}
       {!live && !!split.content && !!m.partial?.length && <T mut style={{ fontSize: 14, lineHeight: 20 }}>{m.partial.join(', ')} {m.partial.length === 1 ? 'is' : 'are'} too long to read at once, so this used the parts closest to your question.</T>}
       {!!problem && (
         <View style={{ gap: 12, backgroundColor: t.surf, borderRadius: 16, padding: 16, alignItems: 'flex-start' }}>
@@ -60,6 +64,7 @@ export const Message = memo(function Message({ m, live, last, speaking, copied, 
           {!!m.model && <T mut numberOfLines={1} style={{ fontSize: 14, flex: 1, paddingLeft: 6 }}>{modelName(m.model, names)}</T>}
         </View>
       )}
+      {!busy && !!m.suggestion && <MemoryCard fact={m.suggestion} choice={m.remembered} onChoose={(yes) => onRemember(m, yes)} />}
     </View>
   );
 });

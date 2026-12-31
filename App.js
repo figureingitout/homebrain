@@ -4,17 +4,21 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { Gabarito_600SemiBold } from '@expo-google-fonts/gabarito/600SemiBold';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speaker from 'expo-speech';
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { fetch as streamingFetch } from 'expo/fetch';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Composer } from './src/Composer';
+import { answer as getAnswer } from './src/answer';
 import { Drawer } from './src/Drawer';
+import { MemorySheet, SearchSheet } from './src/Extras';
 import { House, HouseGlyph } from './src/House';
 import { AssistantEditor, ProjectScreen } from './src/Library';
+import { addMemory, loadMemories, removeMemory } from './src/memory';
 import { Message } from './src/Message';
+import { searchOn, stripCitations, withoutOldCitations } from './src/search';
 import { Settings } from './src/Settings';
 import { Voice } from './src/Voice';
 import { chatTime, newId } from './src/chats';
@@ -23,7 +27,7 @@ import { pickFiles, readAll } from './src/documents';
 import { makeFile } from './src/filetext';
 import { confirmOwner, lockAvailable, LockScreen, useLock } from './src/lock';
 import { toSpeech } from './src/markdown';
-import { listModels, modelName, splitThinking, streamChat } from './src/ollama';
+import { listModels, modelName, splitThinking } from './src/ollama';
 import { buildPrompt } from './src/prompt';
 import { loadChat, loadIndex, loadSettings, removeChat, saveChat, saveIndex, saveSettings } from './src/storage';
 import { HEAD, pickTheme, Theme } from './src/theme';
@@ -67,14 +71,15 @@ function Main({ settings, setSettings, t, locked }) {
   const [reading, setReading] = useState(false); // files are being read
   const [assistants, setAssistants] = useState(null);
   const [projects, setProjects] = useState(null);
-  const [about, setAbout] = useState({}); // this chat's { assistantId, projectId, model }
+  const [about, setAbout] = useState({}); // this chat's { assistantId, projectId, model, search }
   const [editor, setEditor] = useState(null); // { kind: 'assistant' | 'project', item, saved }
   const [editing, setEditing] = useState(null); // the message being rewritten
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'assistants' | 'projects' | { move: chat } | null
+  const [panel, setPanel] = useState(null); // 'drawer' | 'voice' | 'models' | 'add' | 'pc' | 'retry' | 'memory' | 'search' | 'assistants' | 'projects' | { move: chat } | null
   const [inSettings, setInSettings] = useState(false);
   const [speaking, setSpeaking] = useState(null);
   const [copied, setCopied] = useState(null);
+  const [memories, setMemories] = useState([]);
   const [typing, setTyping] = useState(false);
   const [away, setAway] = useState(false); // scrolled up, away from the newest words
 
@@ -123,6 +128,7 @@ function Main({ settings, setSettings, t, locked }) {
   const assistant = assistants?.find((a) => a.id === about.assistantId);
   const project = projects?.find((p) => p.id === about.projectId);
   const using = modelOf(about);
+  const searching = searchOn({ here: about.search, always: settings.search, hasFiles: !!files.length || !!project?.files.length || messages.some((m) => m.files?.length) });
 
   // ---- The PC ----
 
@@ -151,6 +157,7 @@ function Main({ settings, setSettings, t, locked }) {
   useEffect(() => {
     connect();
     loadIndex().then((c) => { chatsRef.current = c; setChats(c); });
+    loadMemories(AsyncStorage).then(setMemories);
     // Look again whenever the app comes back to the front, unless an answer is on its way.
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active' && !run.current) connect(); });
     const show = Keyboard.addListener('keyboardWillShow', () => setTyping(true));
@@ -204,7 +211,7 @@ function Main({ settings, setSettings, t, locked }) {
     show();
 
     const old = chatsRef.current.find((c) => c.id === id);
-    const entry = { ...(old || { id, ...chatAbout, title: (history[0].content || history[0].files?.[0]?.name || 'Photo').replace(/\s+/g, ' ').slice(0, 60) }), at: started };
+    const entry = { ...(old || { id, ...chatAbout, title: (history[0].content || history[0].files?.[0]?.name || 'Photo').replace(/\s+/g, ' ').slice(0, 60) }), at: started, search: chatAbout.search };
     keepChats([entry, ...chatsRef.current.filter((c) => c.id !== id)]);
 
     // Words can arrive faster than the screen needs them, so draw at most every 60 ms.
@@ -213,11 +220,15 @@ function Main({ settings, setSettings, t, locked }) {
     const took = () => Math.round((Date.now() - started) / 1000);
     try {
       await saveChat(id, history);
-      const prompt = buildPrompt({ rules: settingsRef.current.rules, assistant: assistantOf(chatAbout), project: projectOf(chatAbout), messages: history });
+      const inProject = projectOf(chatAbout);
+      const prompt = buildPrompt({ rules: settingsRef.current.rules, assistant: assistantOf(chatAbout), project: inProject, messages: withoutOldCitations(history) });
       if (prompt.partial.length) reply = { ...reply, partial: prompt.partial };
-      await streamChat({
-        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch,
+      const found = await getAnswer({
+        address: settingsRef.current.address, model: use, signal: mine.stop.signal, fetchFn: streamingFetch, capabilities: known?.can,
         messages: prompt.messages, options: prompt.options,
+        search: searchOn({ here: chatAbout.search, always: settingsRef.current.search, hasFiles: !!inProject?.files.length || history.some((m) => m.files?.length) }),
+        memory: settingsRef.current.memory, memories,
+        onActivity: (a) => { reply = { ...reply, activity: a.type === 'open' ? 'Reading a page…' : 'Searching the web for "' + a.query + '"…' }; show(); },
         onThinking: (x) => { reply = { ...reply, thinking: (reply.thinking || '') + x }; soon(); },
         onText: (x) => {
           const next = reply.content + x;
@@ -226,6 +237,9 @@ function Main({ settings, setSettings, t, locked }) {
           soon();
         },
       });
+      if (found.sources.length) reply = { ...reply, sources: found.sources };
+      if (found.suggestion) reply = { ...reply, suggestion: found.suggestion };
+      if (found.searchError) reply = { ...reply, searchError: found.searchError };
       if (!splitThinking(reply.content).content) reply = { ...reply, problem: 'No answer came back.' };
     } catch (e) {
       const stopped = mine.stop.signal.aborted;
@@ -235,7 +249,7 @@ function Main({ settings, setSettings, t, locked }) {
       if (!stopped && !e.fromOllama) connect();
     }
     clearTimeout(timer);
-    const { loading, ...done } = reply;
+    const { loading, activity, ...done } = reply;
     reply = done;
     show();
     // Skip saving if the chat was deleted while the answer was being written.
@@ -272,7 +286,7 @@ function Main({ settings, setSettings, t, locked }) {
     try { ExpoSpeechRecognitionModule.setCategoryIOS({ category: 'playback', categoryOptions: [], mode: 'default' }); } catch {}
     setSpeaking(m.id);
     const over = () => setSpeaking((s) => (s === m.id ? null : s));
-    Speaker.speak(toSpeech(text), { onDone: over, onError: over });
+    Speaker.speak(toSpeech(m.sources?.length ? stripCitations(text) : text), { onDone: over, onError: over });
   }
   function startVoice() { if (run.current) return; Keyboard.dismiss(); hush(); setPanel('voice'); }
 
@@ -282,12 +296,23 @@ function Main({ settings, setSettings, t, locked }) {
     setTimeout(() => setCopied((c) => (c === m.id ? null : c)), 1500);
   }
 
+  // ---- Memory ----
+
+  // The answer to "Remember this?". Nothing is saved without it.
+  async function remember(m, yes) {
+    if (yes) setMemories(await addMemory(AsyncStorage, m.suggestion));
+    const id = chatRef.current;
+    const next = messages.map((x) => (x.id === m.id ? { ...x, remembered: yes } : x));
+    setMessages(next);
+    await saveChat(id, next);
+  }
+
   // ---- Chats ----
 
-  function goTo(id, next, { assistantId, projectId, model } = {}) {
+  function goTo(id, next, { assistantId, projectId, model, search } = {}) {
     stop(); hush();
     chatRef.current = id;
-    keepAbout(JSON.parse(JSON.stringify({ assistantId, projectId, model }))); // drops the empty ones
+    keepAbout(JSON.parse(JSON.stringify({ assistantId, projectId, model, search }))); // drops the empty ones
     setChatId(id); setMessages(next); setEditing(null); setPanel(null); setInSettings(false);
     follow.current = true; setAway(false);
   }
@@ -475,11 +500,12 @@ function Main({ settings, setSettings, t, locked }) {
               }}
               // Follow the newest words only until you scroll away yourself.
               onScrollBeginDrag={() => { follow.current = false; }}
-              onContentSizeChange={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
+              // The second try is for the row's own height, which can arrive just after the list's.
+              onContentSizeChange={() => { const end = () => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }; end(); setTimeout(end, 50); }}
               onLayout={() => { if (follow.current) list.current?.scrollToEnd({ animated: false }); }}
               renderItem={({ item, index }) => (
                 <Message m={item} live={busy && index === messages.length - 1 && item.role === 'assistant'} last={index === messages.length - 1} names={settings.names}
-                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} />
+                  speaking={speaking === item.id} copied={copied === item.id} onHold={messageMenu} onCopy={copy} onSpeak={speak} onRetry={() => openPanel('retry')} onAgain={() => again()} onRemember={remember} busy={busy} />
               )}
             />
             {away && (
@@ -499,7 +525,8 @@ function Main({ settings, setSettings, t, locked }) {
       {panel === 'drawer' && <Drawer chats={chats} current={chatId} onOpen={openChat} onHold={chatMenu} onClose={close} onAssistants={() => setPanel('assistants')} onProjects={() => (projects?.length ? setPanel('projects') : openProject())} onSettings={() => { Keyboard.dismiss(); setPanel(null); setInSettings(true); }} />}
       {inSettings && (
         <Settings settings={settings} update={update} pc={PC_LABEL[pc]} model={nameOf(settings.model)} onPc={() => openPanel('pc')} onModels={() => openPanel(pc === 'on' ? 'models' : 'pc')}
-          onLock={switchLock} onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
+          facts={memories.length} onMemory={() => openPanel('memory')} onSearch={() => openPanel('search')} onLock={switchLock}
+          onConnect={async () => { Keyboard.dismiss(); await connect(); setPanel('pc'); }} onClose={() => { Keyboard.dismiss(); setInSettings(false); if (pc !== 'on') connect(); }} />
       )}
       {panel === 'models' && (
         <Sheet title="Models on your PC" note="Hold a model to give it your own name." onClose={close} rows={models.map((m) => ({
@@ -513,7 +540,13 @@ function Main({ settings, setSettings, t, locked }) {
           { name: 'Take a photo', note: 'Point at the thing and ask', go: () => pickPhoto(true) },
           { name: 'Choose from library', note: 'One photo', go: () => pickPhoto(false) },
           { name: 'Choose files', note: 'PDF, Word, Excel, PowerPoint or text', go: addFiles },
+          { name: 'Search the web', note: searching ? 'Tap to turn off for this chat' : 'Look things up and show the sources. Search words leave your PC.', tag: searching ? 'On' : '', go: () => { keepAbout({ ...aboutRef.current, search: !searching }); close(); } },
         ]} />
+      )}
+      {panel === 'search' && <SearchSheet on={settings.search} onChange={(search) => update({ search })} onClose={close} />}
+      {panel === 'memory' && (
+        <MemorySheet on={settings.memory} facts={memories} onChange={(memory) => update({ memory })} onClose={close}
+          onAdd={async (text) => setMemories(await addMemory(AsyncStorage, text))} onRemove={async (id) => setMemories(await removeMemory(AsyncStorage, id))} />
       )}
       {panel === 'retry' && (
         <Sheet title="Try that again" onClose={close} rows={[
