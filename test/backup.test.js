@@ -41,6 +41,7 @@ test('a new phone gets everything back', async () => {
   await old.chats.saveChat('c1', messages);
   await addMemory(old.store, 'Likes tea');
   await old.store.setItem('assistants', JSON.stringify([{ id: 'x', name: 'Coder' }]));
+  await old.store.setItem('projects', JSON.stringify([{ id: 'p', name: 'House', files: [{ text: 'plan' }] }]));
   await old.backup.markAll();
   await old.backup.sync();
   assert.equal(await old.backup.waiting(), 0);
@@ -50,6 +51,7 @@ test('a new phone gets everything back', async () => {
   assert.deepEqual(await fresh.chats.loadChat('c1'), messages);
   assert.equal((await loadMemories(fresh.store))[0].text, 'Likes tea');
   assert.match(await fresh.store.getItem('assistants'), /Coder/);
+  assert.match(await fresh.store.getItem('projects'), /plan/);
   assert.equal(await fresh.backup.restore(), 0);
 });
 
