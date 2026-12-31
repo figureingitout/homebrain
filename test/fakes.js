@@ -25,7 +25,7 @@ export function fakeOllama({ rounds = [], capabilities = ['tools'], search, page
     if (url.endsWith('/web_fetch')) { calls.open.push(body); return json(page || { title: 'P', content: 'full page' }); }
     calls.chat.push(structuredClone(body));
     const parts = rounds[calls.chat.length - 1] || [{ content: 'ok' }];
-    return new Response(parts.map((message) => JSON.stringify({ message }) + '\n').join(''));
+    return new Response(parts.map((message) => JSON.stringify({ message }) + '\n').join('') + '{"done":true}');
   };
   return { fetchFn, calls, json };
 }

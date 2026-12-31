@@ -1,6 +1,6 @@
 // Produces one answer: streams it, runs web searches the model asks for, and collects sources and
 // facts it would like to remember. No React in here, so the phone and the PC helper can both use it.
-import { cleanAddress } from './ollama.js';
+import { cleanAddress, streamChat } from './ollama.js';
 import { openPage, sourceList, webSearch } from './search.js';
 import { askedToRemember, isKnown, memoryPrompt, tidyFact } from './memory.js';
 
@@ -36,36 +36,15 @@ export async function modelCan({ address, model, fetchFn }) {
   } catch { return []; }
 }
 
-async function chatRound({ address, model, messages, tools, options, signal, fetchFn, onText, onThinking }) {
-  const body = { model, messages, stream: true };
-  if (tools && tools.length) body.tools = tools;
-  if (options) body.options = options;
-  const res = await fetchFn(cleanAddress(address) + '/api/chat', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
-  });
-  if (!res.ok) throw new Error((await res.text()) || 'Server answered ' + res.status);
+// One streamed reply from the model, gathered up as well as passed along.
+async function chatRound({ onText, onThinking, ...request }) {
   const out = { content: '', thinking: '', calls: [] };
-  const handle = (line) => {
-    if (!line.trim()) return;
-    const part = JSON.parse(line);
-    if (part.error) throw new Error(part.error);
-    const m = part.message || {};
-    if (m.thinking) { out.thinking += m.thinking; onThinking && onThinking(m.thinking); }
-    if (m.content) { out.content += m.content; onText && onText(m.content); }
-    if (m.tool_calls) out.calls.push(...m.tool_calls);
-  };
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop();
-    lines.forEach(handle);
-  }
-  handle(buffer + decoder.decode());
+  await streamChat({
+    ...request,
+    onText: (x) => { out.content += x; onText && onText(x); },
+    onThinking: (x) => { out.thinking += x; onThinking && onThinking(x); },
+    onToolCalls: (calls) => { out.calls.push(...calls); },
+  });
   return out;
 }
 
@@ -126,9 +105,12 @@ export async function answer({
 
   const offered = [...(search ? SEARCH_TOOLS : []), ...(memory && !suggestion ? [REMEMBER_TOOL] : [])];
   const thread = withSystem(messages, [facts, search && today, search && SEARCH_RULES]);
+  let gap = ''; // Keeps "Let me check." apart from the answer that follows it.
   for (let round = 0; ; round++) {
     const last = round >= MAX_ROUNDS;
-    const out = await chatRound({ ...net, model, messages: thread, tools: last ? [] : offered, onText, onThinking });
+    const say = onText && ((x) => { onText(gap + x); gap = ''; });
+    const out = await chatRound({ ...net, model, messages: thread, tools: last ? [] : offered, onText: say, onThinking });
+    if (out.content.trim()) gap = '\n\n';
     if (!out.calls.length || last) return done();
     // Thinking goes back with the call: some models need it to carry on.
     thread.push({ role: 'assistant', content: out.content, thinking: out.thinking || undefined, tool_calls: out.calls });

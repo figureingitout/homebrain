@@ -56,3 +56,20 @@ export function sourceList() {
     },
   };
 }
+
+// Numbers in older answers point at older sources, so the model shouldn't see them again.
+export const stripCitations = (text) => text.replace(/ ?\[\d{1,2}\](?!\()/g, '');
+export const withoutOldCitations = (messages) => messages.map((m) => (m.sources?.length && m.content ? { ...m, content: stripCitations(m.content) } : m));
+
+// Splits "won [1]." into words and { n, url } pieces, for the numbers that match a source.
+export function citationPieces(text, sources) {
+  if (!sources?.length) return [text];
+  return text.split(/(\[\d{1,2}\])/).filter(Boolean).map((p) => {
+    const n = Number((/^\[(\d+)\]$/.exec(p) || [])[1]);
+    return sources[n - 1] ? { n, url: sources[n - 1].url } : p;
+  });
+}
+
+// Whether this chat may search. `here` is the chat's own choice, or null when it has none.
+// Chats with files stay off until search is turned on there, because words from a file could end up in a search.
+export const searchOn = ({ here, always, hasFiles }) => (here ?? (!!always && !hasFiles));
